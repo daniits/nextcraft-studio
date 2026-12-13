@@ -1,0 +1,33 @@
+name: CanApply schedule
+
+# Times are UTC. 16:00 UTC = 9:00 pm in Pakistan.
+on:
+  schedule:
+    - cron: "0 16 * * *"     # collect new jobs every evening
+    - cron: "*/10 * * * *"   # send approved emails that are due
+    - cron: "30 4 * * *"     # 9:30 am Pakistan: make follow-up drafts
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "collect, send or followups"
+        default: "collect"
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pick task
+        id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then t="${{ github.event.inputs.task }}";
+          elif [ "${{ github.event.schedule }}" = "0 16 * * *" ]; then t=collect;
+          elif [ "${{ github.event.schedule }}" = "30 4 * * *" ]; then t=followups;
+          else t=send; fi
+          echo "task=$t" >> "$GITHUB_OUTPUT"
+      - name: Wake the API (free plans sleep)
+        run: curl -s --retry 8 --retry-delay 15 --retry-all-errors -o /dev/null "${{ secrets.API_URL }}/health"
+      - name: Run task
+        run: |
+          curl -s --fail-with-body --max-time 1200 -X POST \
+            -H "Authorization: Bearer ${{ secrets.CRON_TOKEN }}" \
+            "${{ secrets.API_URL }}/api/tasks/${{ steps.pick.outputs.task }}"

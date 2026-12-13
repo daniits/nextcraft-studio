@@ -1,0 +1,315 @@
+import os
+import tempfile
+
+os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.mkdtemp(), "test.db")
+os.environ["ADMIN_TOKEN"] = "t-admin"
+os.environ["CRON_TOKEN"] = "t-cron"
+os.environ["AI_API_KEY"] = ""
+os.environ["SMTP_USER"] = "me@example.org"
+os.environ["SMTP_PASSWORD"] = "x"
+os.environ["AUTO_SEND_MINUTES"] = "0"
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import crypto, eligibility, scoring, skills  # noqa: E402
+from app.collectors import parse_hn_comment  # noqa: E402
+from app.db import Job, SessionLocal  # noqa: E402
+from app.main import app  # noqa: E402
+
+A = {"Authorization": "Bearer t-admin"}
+
+
+# ---------- "Can I apply?" ----------
+
+@pytest.mark.parametrize("title,loc,desc,expected", [
+    ("Senior Engineer", "Remote (Worldwide)", "", "open"),
+    ("Engineer", "REMOTE (US or anywhere)", "", "open"),
+    ("Engineer", "Remote · Pakistan", "", "open"),
+    ("Engineer", "Lahore, Pakistan", "", "open"),
+    ("Engineer", "USA Only", "", "restricted"),
+    ("Engineer", "Remote", "You must have the right to work in the UK.", "restricted"),
+    ("Engineer", "Remote", "We do not offer visa sponsorship.", "restricted"),
+    ("Engineer", "Remote", "Open to candidates anywhere in the US.", "restricted"),
+    ("Engineer", "Dubai, UAE", "Full relocation package and visa sponsorship provided.", "visa"),
+    ("Engineer", "Dubai, UAE", "Great team.", "unclear"),
+    ("Engineer", "Colombia", "", "restricted"),
+    ("Engineer", "Remote", "Nice product.", "unclear"),
+])
+def test_eligibility(title, loc, desc, expected):
+    status, reason = eligibility.check(title, loc, desc)
+    assert status == expected, reason
+    assert reason
+
+
+def test_eligibility_structured_list():
+    assert eligibility.check("Dev", "", "", [])[0] == "open"
+    assert eligibility.check("Dev", "", "", ["Pakistan", "India"])[0] == "open"
+    assert eligibility.check("Dev", "", "", ["Colombia"])[0] == "restricted"
+
+
+def test_markets():
+    assert set(eligibility.markets("Dubai, UAE").split(",")) == {"AE"}
+    assert "PK" in eligibility.markets("Lahore")
+    assert "REMOTE" in eligibility.markets("Worldwide", remote=True)
+
+
+# ---------- fit score ----------
+
+def test_score_rewards_matching_stack_and_penalises_php():
+    skills = ["react", "next.js", "typescript", "node.js", "postgresql"]
+    good, matched = scoring.score("Senior Full Stack Engineer", "React, Next.js, TypeScript, Node, Postgres", skills, ["php"])
+    bad, _ = scoring.score("PHP Laravel Developer", "PHP, Laravel, MySQL", skills, ["php", "laravel"])
+    junior, _ = scoring.score("Junior React Developer", "React", skills, [])
+    assert good > 70 and len(matched) == 5
+    assert bad < 30
+    assert junior < good
+
+
+# ---------- Hacker News parsing ----------
+
+def test_parse_hn_comment():
+    c = {"id": 1, "parent_id": 99, "created_at": "2026-12-10T10:00:00Z",
+         "text": "Acme AI | Founding Engineer | REMOTE (anywhere) | $100k<p>We build agents. Email jobs [at] acme [dot] ai"}
+    job = parse_hn_comment(c, "99")
+    assert job.company == "Acme AI" and job.title == "Founding Engineer"
+    assert job.remote and job.contact_email == "jobs@acme.ai"
+    assert parse_hn_comment({**c, "parent_id": 5}, "99") is None
+
+
+# ---------- API flow: job -> draft -> approve -> send (SMTP mocked) ----------
+
+def test_api_flow(monkeypatch):
+    sent = []
+    monkeypatch.setattr("app.mailer.send", lambda d, p: sent.append(d.to_email))
+    with TestClient(app) as client:
+        assert client.get("/api/jobs").status_code == 401
+        db = SessionLocal()
+        job = Job(source="test", source_id="1", title="Full Stack Engineer", company="Acme", url="https://x",
+                  location_text="Remote (worldwide)", remote=True, description="React and Node", status="new",
+                  eligibility="open", fit_score=80, posted_at=datetime.now(timezone.utc))
+        db.add(job)
+        db.commit()
+        jid = job.id
+        db.close()
+
+        r = client.get("/api/jobs", headers=A, params={"eligibility": "open"})
+        assert r.status_code == 200 and r.json()["total"] == 1
+
+        d = client.post(f"/api/jobs/{jid}/draft", headers=A).json()
+        assert d["subject"] and d["status"] == "draft"
+
+        # cannot approve without a recipient
+        assert client.patch(f"/api/drafts/{d['id']}", headers=A, json={"status": "approved"}).status_code == 400
+
+        # approve for the future: cron must not send it yet
+        future = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+        client.patch(f"/api/drafts/{d['id']}", headers=A, json={"to_email": "founder@acme.ai", "status": "approved", "scheduled_at": future})
+        assert client.post("/api/tasks/send", headers={"Authorization": "Bearer t-cron"}).json()["sent"] == 0
+
+        # send now
+        r = client.post(f"/api/drafts/{d['id']}/send-now", headers=A).json()
+        assert r["result"]["sent"] == 1 and sent == ["founder@acme.ai"]
+        assert r["draft"]["status"] == "sent"
+
+        # a draft that is never approved is never sent
+        d2 = client.post(f"/api/jobs/{jid}/draft", headers=A).json()
+        client.patch(f"/api/drafts/{d2['id']}", headers=A, json={"to_email": "x@acme.ai"})
+        assert client.post("/api/tasks/send", headers={"Authorization": "Bearer t-cron"}).json()["sent"] == 0
+        assert sent == ["founder@acme.ai"]
+
+
+# ---------- CV skills, strong skills and target roles ----------
+
+def test_find_skills_and_roles_from_cv_text():
+    cv = ("Senior Frontend Developer. 5 years with React, Next.js and TypeScript. Built REST APIs in Node.js "
+          "with PostgreSQL and Prisma. Shipped LLM agents with the OpenAI API. Docker, GitHub Actions. React React.")
+    found = skills.find_skills(cv)
+    assert found[0] == "react"
+    assert {"next.js", "typescript", "node.js", "postgresql", "prisma", "llm", "docker"} <= set(found)
+    assert "java" not in found  # "javascript" must not count as java
+    roles = skills.suggest_roles(found)
+    assert "Full-stack Developer" in roles and "AI Engineer" in roles
+
+
+def test_strong_skills_and_target_roles_raise_the_score():
+    sk = ["react", "node.js", "python"]
+    base, _ = scoring.score("Backend Engineer", "Python and Node.js", sk, [])
+    strong, _ = scoring.score("Backend Engineer", "Python and Node.js", sk, [], strong=["python"])
+    role, _ = scoring.score("Backend Engineer", "Python and Node.js", sk, [], roles=["Backend Developer"])
+    assert strong > base and role > base
+    # a role you did not pick gets less of a title bonus than one you did
+    other, _ = scoring.score("Frontend Engineer", "React", sk, [], roles=["Backend Developer"])
+    picked, _ = scoring.score("Frontend Engineer", "React", sk, [], roles=["Frontend Developer"])
+    assert picked > other
+
+
+def test_crypto_roundtrip():
+    enc = crypto.encrypt("abcd efgh")
+    assert enc and enc != "abcd efgh" and crypto.decrypt(enc) == "abcd efgh"
+    assert crypto.decrypt("not-a-token") == ""
+
+
+# ---------- email settings, facets and filters ----------
+
+def test_email_settings_never_return_the_password():
+    with TestClient(app) as client:
+        assert client.put("/api/settings/email", headers=A, json={"smtp_user": "nope"}).status_code == 400
+        r = client.put("/api/settings/email", headers=A,
+                       json={"smtp_user": "me@gmail.com", "smtp_password": "abcd efgh ijkl mnop", "from_name": "Me"})
+        body = r.json()
+        assert r.status_code == 200 and body["source"] == "dashboard" and body["configured"]
+        assert "abcd" not in r.text and "smtp_password" not in body
+        db = SessionLocal()
+        from app.tasks import get_profile
+        p = get_profile(db)
+        assert crypto.decrypt(p.smtp_password_enc) == "abcdefghijklmnop"  # spaces removed
+        db.close()
+        # saving again without a password keeps the old one
+        assert client.put("/api/settings/email", headers=A, json={"smtp_user": "me@gmail.com"}).status_code == 200
+        assert client.delete("/api/settings/email", headers=A).json()["source"] == "env"
+
+
+def test_facets_and_new_filters():
+    with TestClient(app) as client:
+        db = SessionLocal()
+        old = datetime.now(timezone.utc) - timedelta(days=10)
+        db.add_all([
+            Job(source="facet", source_id="a", title="React Dev", company="A", markets="REMOTE", eligibility="open",
+                fit_score=90, status="new", contact_email="a@a.io", posted_at=datetime.now(timezone.utc)),
+            Job(source="facet", source_id="b", title="Vue Dev", company="B", markets="AE", eligibility="visa",
+                fit_score=50, status="new", posted_at=old),
+        ])
+        db.commit()
+        db.close()
+        q = {"q": "Dev", "status": "new"}
+        f = client.get("/api/jobs/facets", headers=A, params=q).json()
+        assert f["market"]["REMOTE"] >= 1 and f["market"]["AE"] >= 1
+        assert f["eligibility"].get("open", 0) >= 1 and f["eligibility"].get("visa", 0) >= 1
+        recent = client.get("/api/jobs", headers=A, params={**q, "days": 3}).json()["items"]
+        assert "Vue Dev" not in [j["title"] for j in recent]
+        mail = client.get("/api/jobs", headers=A, params={**q, "has_email": True}).json()["items"]
+        assert [j["title"] for j in mail] == ["React Dev"]
+        newest = client.get("/api/jobs", headers=A, params={**q, "sort": "newest"}).json()["items"]
+        assert newest[0]["title"] == "React Dev"
+
+
+# ---------- application tracker ----------
+
+def test_application_tracker(monkeypatch):
+    monkeypatch.setattr("app.mailer.send", lambda d, p: None)
+    with TestClient(app) as client:
+        db = SessionLocal()
+        j1 = Job(source="track", source_id="1", title="React Dev", company="One", status="saved", eligibility="open")
+        j2 = Job(source="track", source_id="2", title="Node Dev", company="Two", status="new", eligibility="open")
+        db.add_all([j1, j2])
+        db.commit()
+        id1, id2 = j1.id, j2.id
+        db.close()
+
+        def find(jid):
+            items = client.get("/api/applications", headers=A).json()["items"]
+            return next((a for a in items if a["job"]["id"] == jid), None)
+
+        assert find(id1)["stage"] == "pending" and find(id1)["step"] == "saved"
+        assert find(id2) is None  # a new job you haven't touched isn't an application
+
+        # email drafted, approved and sent -> applied, with the date
+        d = client.post(f"/api/jobs/{id2}/draft", headers=A).json()
+        assert find(id2)["step"] == "draft"
+        client.patch(f"/api/drafts/{d['id']}", headers=A, json={"to_email": "hi@two.io", "status": "approved"})
+        assert find(id2)["step"] == "scheduled"
+        client.post(f"/api/drafts/{d['id']}/send-now", headers=A)
+        a = find(id2)
+        assert a["stage"] == "applied" and a["step"] == "email_sent" and a["applied_at"]
+
+        # tick / untick by hand
+        client.patch(f"/api/jobs/{id1}", headers=A, json={"status": "applied"})
+        assert find(id1)["stage"] == "applied" and find(id1)["applied_at"]
+        client.patch(f"/api/jobs/{id1}", headers=A, json={"status": "saved"})
+        assert find(id1)["stage"] == "pending" and find(id1)["applied_at"] is None
+
+        # a reply moves it to responses and marks the email replied
+        client.patch(f"/api/jobs/{id2}", headers=A, json={"outcome": "interview"})
+        assert find(id2)["stage"] == "response" and find(id2)["email"]["replied"] is True
+
+        # a job found elsewhere can be added by hand
+        m = client.post("/api/applications", headers=A, json={"title": "Frontend", "company": "Elsewhere", "url": "https://x.io/j"}).json()
+        assert m["stage"] == "applied"
+        assert client.post("/api/applications", headers=A, json={"title": "", "company": "X"}).status_code == 400
+        counts = client.get("/api/applications", headers=A).json()["counts"]
+        assert counts["applied"] >= 1 and counts["response"] >= 1 and counts["pending"] >= 1
+
+
+# ---------- new worldwide sources: parsers ----------
+
+def test_parse_wwr_item():
+    from app.collectors import parse_wwr_item
+    item = ("<title>Acme: Senior React Developer</title><region>Anywhere in the World</region><country></country>"
+            "<pubDate>Wed, 09 Dec 2026 10:00:00 +0000</pubDate><guid>https://weworkremotely.com/remote-jobs/acme-react</guid>"
+            "<description><![CDATA[<p>React and Node</p>]]></description>")
+    job = parse_wwr_item(item)
+    assert job.company == "Acme" and job.title == "Senior React Developer"
+    assert job.location == "Anywhere in the World" and job.posted_at.year == 2026
+    assert eligibility.check(job.title, job.location, job.description)[0] == "open"
+
+
+def test_parse_ats_boards():
+    from app.collectors import parse_ashby, parse_greenhouse, parse_lever
+    gh = parse_greenhouse({"id": 1, "title": "Software Engineer", "location": {"name": "Remote - US"},
+                           "absolute_url": "https://x", "content": "&lt;p&gt;Hi&lt;/p&gt;", "updated_at": "2026-12-10T00:00:00Z"},
+                          "acme", "Acme")
+    assert gh.source_id == "acme:1" and gh.remote and gh.description == "Hi"
+    lv = parse_lever({"id": "a", "text": "Frontend Engineer", "categories": {"location": "Dubai"}, "workplaceType": "onsite",
+                      "hostedUrl": "https://y", "createdAt": 1797000000000, "descriptionPlain": "React"}, "acme", "Acme")
+    assert lv.location.startswith("Dubai") and not lv.remote and lv.posted_at
+    ab = parse_ashby({"id": "b", "title": "AI Engineer", "location": "Remote", "isRemote": True,
+                      "secondaryLocations": [{"location": "Pakistan"}], "jobUrl": "https://z", "publishedAt": "2026-12-01T00:00:00Z",
+                      "descriptionPlain": "LLMs"}, "acme", "Acme")
+    assert ab.remote and "Pakistan" in ab.location
+    assert eligibility.check(ab.title, ab.location, ab.description)[0] == "open"
+
+
+def test_anywhere_but_us_hints_is_unclear():
+    st, reason = eligibility.check("Frontend Engineer", "Anywhere in the World",
+                                   "Great benefits including 401(k) matching and health insurance.")
+    assert st == "unclear" and "401(k)" in reason
+    assert eligibility.check("Frontend Engineer", "Anywhere in the World", "Work from anywhere, we hire in Asia too. 401(k) for US staff.")[0] == "open"
+
+
+def test_strip_escaped_html():
+    from app.textutil import strip_html
+    assert strip_html("&lt;p&gt;Hello &amp;amp; bye&lt;/p&gt;") .startswith("Hello")
+
+
+def test_us_with_trailing_dot_and_wwr_headquarters():
+    assert eligibility.check("Engineer", "Remote", "Legal eligibility to work in the U.S. on an ongoing basis")[0] == "restricted"
+    from app.collectors import parse_wwr_item
+    item = ("<title>Okta: Senior Engineer</title><region>Anywhere in the World</region>"
+            "<guid>https://weworkremotely.com/remote-jobs/okta-x</guid>"
+            "<description>&lt;p&gt;&lt;strong&gt;Headquarters:&lt;/strong&gt; Remote - US&lt;/p&gt;&lt;p&gt;Build things&lt;/p&gt;</description>")
+    job = parse_wwr_item(item)
+    assert job.location == "Remote - US"
+    assert eligibility.check(job.title, job.location, job.description)[0] == "restricted"
+
+
+@pytest.mark.parametrize("loc,expected", [
+    ("Canada Remote", "restricted"), ("United States | Remote", "restricted"), ("Remote - Brazil", "restricted"),
+    ("San Francisco, CA or Remote, US", "restricted"), ("APAC - Remote", "open"), ("Remote", "open"), ("Dubai", "unclear"),
+])
+def test_location_beats_friendly_body(loc, expected):
+    body = "We are a remote-first team and you can work from anywhere you like."
+    assert eligibility.check("Software Engineer", loc, body)[0] == expected
+
+
+def test_albert_style_post_is_not_a_fit():
+    title = "New grads who've SHIPPED AI features (max 2 years out of school) + Principal/Distinguished engineers"
+    s, _ = scoring.score(title, "python, claude, postgres, react.js", ["react", "llm", "postgresql"], [])
+    assert s < 40
+    st, reason = eligibility.check(title, "REMOTE, ALMOST ANYWHERE", "meaningful 401(k) match, platinum PPO")
+    assert st == "unclear" and "401(k)" in reason
+    staff, _ = scoring.score("Staff Software Engineer", "React TypeScript Node", ["react", "typescript", "node.js"], [])
+    senior, _ = scoring.score("Senior Software Engineer", "React TypeScript Node", ["react", "typescript", "node.js"], [])
+    assert staff < senior
