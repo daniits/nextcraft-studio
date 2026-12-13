@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">NK Studio &amp; Films</string>
+    <string name="title_activity_main">NK Studio &amp; Films</string>
+    <string name="package_name">com.nkstudiofilms.app</string>
+    <string name="custom_url_scheme">com.nkstudiofilms.app</string>
+    <!-- AdMob App ID. This is Google's TEST app ID; replace with your own (ca-app-pub-XXXX~YYYY) before publishing. -->
+    <string name="admob_app_id">ca-app-pub-3940256099942544~3347511713</string>
+</resources>

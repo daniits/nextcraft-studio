@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Design QA Agent</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%236d5efc'/><stop offset='1' stop-color='%23e5487d'/></linearGradient></defs><rect width='32' height='32' rx='9' fill='url(%23g)'/><path d='M9 17l5 5 9-11' stroke='white' stroke-width='3.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">
+      <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9"/></svg></span>
+      <span class="brand-name">Design QA Agent</span>
+    </a>
+    <div class="top-actions">
+      <select id="recent" class="select-quiet" aria-label="Open a past report">
+        <option value="">Past reports</option>
+      </select>
+      <button type="button" id="newAudit" class="btn primary sm" hidden>
+        <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New audit
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <!-- ============ Setup ============ -->
+    <section id="view-setup" class="view setup-view">
+      <div class="hero">
+        <span class="eyebrow"><span class="pulse"></span>Design QA agent</span>
+        <h1>Your app, <span class="grad-text">pixel-checked</span> against Figma.</h1>
+        <p class="lead">The agent signs in, moves through your screens, measures every font, gap and button color on the live page, and hands you a PDF report showing exactly what drifted from the design.</p>
+
+        <div class="inspector" aria-hidden="true">
+          <div class="mock">
+            <div class="mock-chrome"><i></i><i></i><i></i><span>staging.your-app.com/survey</span></div>
+            <div class="mock-body">
+              <div class="m-eyebrow"></div>
+              <div class="m-title"><span class="sel"></span></div>
+              <div class="m-opt"></div>
+              <div class="redline"><span>16</span></div>
+              <div class="m-opt"></div>
+              <div class="m-opt"></div>
+              <div class="m-btn"></div>
+              <div class="scan"></div>
+            </div>
+          </div>
+          <div class="tag t1"><b>font-size</b> <s>28px</s> 24px</div>
+          <div class="tag t2 good"><b>Inter</b> ✓ loaded</div>
+          <div class="tag t3"><b>gap</b> <s>20px</s> 16px</div>
+          <div class="tag t4 good"><b>#1A1A2E</b> ✓</div>
+        </div>
+
+        <ul class="features">
+          <li><span class="f-ico type">Aa</span>Typography</li>
+          <li><span class="f-ico layout"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16M12 9v6"/></svg></span>Spacing</li>
+          <li><span class="f-ico color"></span>Color</li>
+          <li><span class="f-ico content"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h10M5 18h7"/></svg></span>Content</li>
+        </ul>
+      </div>
+
+      <form id="setup" class="card form" autocomplete="off" novalidate>
+        <div class="form-head">
+          <h2>New audit</h2>
+          <p class="muted">Takes about a minute.</p>
+        </div>
+
+        <fieldset class="group">
+          <legend><span class="step-num">1</span>Figma</legend>
+          <div id="figmaConnected" class="connection" hidden>
+            <img id="figmaAvatar" alt="">
+            <div class="who"><strong id="figmaHandle"></strong><span id="figmaEmail"></span></div>
+            <span class="badge ok"><i class="live-dot"></i>Connected</span>
+            <button type="button" id="figmaDisconnect" class="link">Disconnect</button>
+          </div>
+          <div id="figmaConnect">
+            <a id="oauthBtn" class="btn dark block" href="/auth/figma" hidden>
+              <svg class="figma-logo" viewBox="0 0 38 57"><path fill="#1abcfe" d="M19 28.5a9.5 9.5 0 1 1 19 0 9.5 9.5 0 0 1-19 0z"/><path fill="#0acf83" d="M0 47.5A9.5 9.5 0 0 1 9.5 38H19v9.5a9.5 9.5 0 1 1-19 0z"/><path fill="#ff7262" d="M19 0v19h9.5a9.5 9.5 0 1 0 0-19H19z"/><path fill="#f24e1e" d="M0 9.5A9.5 9.5 0 0 0 9.5 19H19V0H9.5A9.5 9.5 0 0 0 0 9.5z"/><path fill="#a259ff" d="M0 28.5A9.5 9.5 0 0 0 9.5 38H19V19H9.5A9.5 9.5 0 0 0 0 28.5z"/></svg>
+              Connect with Figma
+            </a>
+            <div id="oauthOr" class="divider" hidden><span>or use an access token</span></div>
+            <div class="field">
+              <label for="figmaToken">Personal access token</label>
+              <div class="input-row">
+                <input id="figmaToken" type="password" placeholder="figd_…">
+                <button type="button" id="figmaTokenBtn" class="btn secondary">Connect</button>
+              </div>
+              <p class="help">Figma → Settings → Security → Personal access tokens, with “File content: read”.</p>
+            </div>
+          </div>
+          <div class="field">
+            <label for="figmaUrl">Design link</label>
+            <input id="figmaUrl" name="figmaUrl" type="url" placeholder="https://www.figma.com/design/…?node-id=12-345">
+            <p class="help">Right-click the frame or section in Figma → Copy link. For several screens, link the section that holds them.</p>
+          </div>
+        </fieldset>
+
+        <fieldset class="group">
+          <legend><span class="step-num">2</span>Website &amp; login</legend>
+          <div class="field">
+            <label for="testUrl">Testing link</label>
+            <input id="testUrl" name="testUrl" type="url" placeholder="https://staging.your-app.com/login">
+            <p class="help">Usually the login page. The agent starts here.</p>
+          </div>
+          <div class="row2">
+            <div class="field">
+              <label for="email">Login email <span class="optional">Leave empty if no login</span></label>
+              <input id="email" name="email" type="text" placeholder="qa@company.com" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="password">Password</label>
+              <div class="pw">
+                <input id="password" name="password" type="password" autocomplete="new-password">
+                <button type="button" class="link" id="pwToggle">Show</button>
+              </div>
+            </div>
+          </div>
+          <div class="row2">
+            <div class="field">
+              <label for="loginFlow">Login steps</label>
+              <select id="loginFlow" name="loginFlow" class="select-field">
+                <option value="two-step">Email → Continue → Password</option>
+                <option value="auto">Auto-detect</option>
+                <option value="one-step">Email and password on the same page</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="device">View</label>
+              <select id="device" name="device" class="select-field">
+                <option value="auto">Auto (from the Figma width)</option>
+                <option value="desktop">Desktop</option>
+                <option value="mobile">Mobile (phone)</option>
+              </select>
+            </div>
+          </div>
+          <p class="help">Login: the agent types the email, clicks Continue / Sign In, waits for the password screen, then signs in. Mobile opens the app as a phone (touch, mobile browser) at the width of your mobile Figma frame, or 390px.</p>
+          <label class="switch"><input name="checkLogin" type="checkbox" checked><span class="track"></span><span>Also compare the login page itself with Figma</span></label>
+          <div class="field">
+            <label for="afterLoginUrl">Page to open after login <span class="optional">Optional</span></label>
+            <input id="afterLoginUrl" name="afterLoginUrl" type="url" placeholder="https://staging.your-app.com/dashboard">
+          </div>
+        </fieldset>
+
+        <fieldset class="group">
+          <legend><span class="step-num">3</span>Screens to check</legend>
+          <div class="scope two" role="radiogroup" aria-label="How the agent moves through the app">
+            <label class="wide"><input type="radio" name="flow" value="crawl" checked><span><b>Click everything <em class="rec-badge">Full app test</em></b><small>Clicks every button, tab and menu on each page, fills forms with test data, and checks every page, popup and panel it opens. Finds broken links, server errors and dead buttons too</small></span></label>
+            <label><input type="radio" name="flow" value="walk"><span><b>Walk forward</b><small>Fills forms, clicks Next/Continue. Surveys, onboarding, wizards</small></span></label>
+            <label><input type="radio" name="flow" value="explore"><span><b>Explore links</b><small>Opens the pages linked from menus. Skips Logout and Delete</small></span></label>
+            <label><input type="radio" name="flow" value="steps"><span><b>My steps</b><small>You list pages to open or buttons to click</small></span></label>
+            <label><input type="radio" name="flow" value="none"><span><b>Just this page</b><small>Only the start page, or the page after login</small></span></label>
+          </div>
+          <div id="crawlBox" class="steps-box" hidden>
+            <div class="row2">
+              <div class="field">
+                <label for="testEmail">Test email for forms <span class="optional">Optional</span></label>
+                <input id="testEmail" name="testEmail" type="text" placeholder="qa.agent@example.com">
+              </div>
+              <div class="field">
+                <label for="maxClicks">Max clicks</label>
+                <input id="maxClicks" name="maxClicks" type="number" min="1" max="500" value="80">
+              </div>
+            </div>
+            <label class="switch"><input name="fillForms" type="checkbox" checked><span class="track"></span><span>Fill forms with test data before clicking</span></label>
+            <label class="switch"><input name="allowSubmit" type="checkbox"><span class="track"></span><span>Allow submitting forms <span class="optional">May create data in your app</span></span></label>
+            <p class="help">Never clicked: Delete, Remove, Log out, Pay, Checkout, Unsubscribe and similar.</p>
+          </div>
+          <div id="stepsBox" class="steps-box" hidden>
+            <ol id="stepList" class="step-list"></ol>
+            <button type="button" id="addStep" class="btn secondary sm"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add step</button>
+            <p class="help">Each step is captured and matched with Figma. “Open” takes a full link or a path like <code>/settings</code>; “Click” takes the visible text of a button, link or tab.</p>
+          </div>
+        </fieldset>
+
+        <fieldset class="group">
+          <legend><span class="step-num">4</span>What to check</legend>
+          <div class="scope checks" role="group" aria-label="Checks to run">
+            <label><input type="checkbox" name="checks" value="fontSize" checked><span><b>Font size</b><small>Each text vs its Figma layer, ±0.5px</small></span></label>
+            <label><input type="checkbox" name="checks" value="fontFamily" checked><span><b>Font family</b><small>Declared font and the one actually painted</small></span></label>
+            <label><input type="checkbox" name="checks" value="modal" checked><span><b>Popups / modals</b><small>Opens them, checks size and fonts, and that they close</small></span></label>
+            <label><input type="checkbox" name="checks" value="fontStyle"><span><b>Weight &amp; line height</b><small>Font weight, line height, letter spacing</small></span></label>
+            <label><input type="checkbox" name="checks" value="color"><span><b>Colors</b><small>Text, button and background colors</small></span></label>
+            <label><input type="checkbox" name="checks" value="layout"><span><b>Spacing &amp; layout</b><small>Gaps, padding, alignment, sizes</small></span></label>
+            <label><input type="checkbox" name="checks" value="content"><span><b>Text content</b><small>Typos, missing or extra text</small></span></label>
+            <label><input type="checkbox" name="checks" value="behaviour"><span><b>Links &amp; errors</b><small>Broken links, server and JS errors, dead buttons</small></span></label>
+          </div>
+          <p class="help">Popups are found when the agent clicks buttons, so use <b>Click everything</b> or <b>My steps</b> to reach them.</p>
+        </fieldset>
+
+        <details class="group advanced">
+          <summary>Advanced settings</summary>
+          <div class="advanced-body">
+            <div class="row2">
+              <div class="field">
+                <label for="viewportWidth">Browser width</label>
+                <input id="viewportWidth" name="viewportWidth" type="number" min="320" max="2560" placeholder="Auto (Figma width)">
+              </div>
+              <div class="field">
+                <label for="maxSteps">Max screens</label>
+                <input id="maxSteps" name="maxSteps" type="number" min="1" max="100" value="25">
+              </div>
+            </div>
+            <label class="switch"><input name="clickSubmit" type="checkbox"><span class="track"></span><span>Click the final Submit button (includes the thank-you screen)</span></label>
+            <label class="switch"><input name="showBrowser" type="checkbox"><span class="track"></span><span>Show the browser window while testing</span></label>
+            <details class="selectors">
+              <summary>Custom CSS selectors <span class="optional">Leave empty. Only for developers, if auto-detect fails</span></summary>
+              <p class="help">These are <b>not</b> for your email or password. They are CSS selectors such as <code>#login-email</code> that point at a field on the page. <button type="button" id="clearSelectors" class="link">Clear all</button></p>
+              <div class="row2">
+                <div class="field"><label for="sel_email">Email field selector</label><input id="sel_email" name="sel_email" type="search" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false" placeholder="e.g. #login-email"></div>
+                <div class="field"><label for="sel_password">Password field selector</label><input id="sel_password" name="sel_password" type="search" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false" placeholder="e.g. #login-password"></div>
+                <div class="field"><label for="sel_loginButton">Login button selector</label><input id="sel_loginButton" name="sel_loginButton" type="search" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false" placeholder="e.g. button.login"></div>
+                <div class="field"><label for="sel_next">Next button selector</label><input id="sel_next" name="sel_next" type="search" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false" placeholder="e.g. [data-test=next]"></div>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <p id="formError" class="alert" role="alert" hidden></p>
+        <button type="submit" id="runBtn" class="btn primary block lg glow">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M7 5l11 7-11 7z"/></svg>Start audit
+        </button>
+      </form>
+    </section>
+
+    <!-- ============ Running ============ -->
+    <section id="view-run" class="view run-view" hidden>
+      <div class="run-grid">
+        <div class="card run-card">
+          <div class="run-head">
+            <div>
+              <h1 id="runTitle">Auditing your survey</h1>
+              <p id="runSub" class="muted">Sit back, the agent is on it.</p>
+            </div>
+            <span id="timer" class="timer">00:00</span>
+          </div>
+
+          <ol id="stages" class="stages">
+            <li data-stage="figma"><span class="marker"></span><div><b>Read Figma design</b><small></small></div></li>
+            <li data-stage="login"><span class="marker"></span><div><b>Sign in</b><small></small></div></li>
+            <li data-stage="screens"><span class="marker"></span><div><b>Check screens</b><small></small></div></li>
+            <li data-stage="compare"><span class="marker"></span><div><b>Compare with Figma</b><small></small></div></li>
+            <li data-stage="report"><span class="marker"></span><div><b>Build report</b><small></small></div></li>
+          </ol>
+
+          <div class="counters">
+            <div><b id="cScreens">0</b><span>Screens</span></div>
+            <div><b id="cTexts">0</b><span>Texts read</span></div>
+            <div><b id="cAnswers">0</b><span>Answers given</span></div>
+          </div>
+
+          <div id="failBox" class="fail" hidden>
+            <p id="failMsg" class="alert"></p>
+            <button type="button" id="backToSetup" class="btn secondary">Back to setup</button>
+          </div>
+
+          <details class="log-wrap">
+            <summary>Activity log</summary>
+            <ol id="log" class="log"></ol>
+          </details>
+        </div>
+
+        <div class="card live-card">
+          <div class="now"><span class="now-dot"></span><b>Now</b><span id="nowText">Starting…</span></div>
+          <div class="dual">
+            <figure class="dual-pane">
+              <figcaption><span class="pane-tag figma-tag">Figma</span><span id="figmaName" class="pane-name">Waiting for the first screen…</span></figcaption>
+              <div class="dual-view">
+                <div id="figmaPlaceholder" class="placeholder">
+                  <div class="skeleton"><i></i><i></i><i></i><i></i><i></i></div>
+                  <p>The matching Figma frame appears here</p>
+                </div>
+                <img id="figmaImg" alt="Matching Figma frame" hidden>
+              </div>
+            </figure>
+            <figure class="dual-pane">
+              <figcaption><span id="liveBadge" class="pane-tag rec">● LIVE</span><span id="liveUrl" class="pane-name url">about:blank</span></figcaption>
+              <div class="dual-view browser-view">
+                <div id="livePlaceholder" class="placeholder">
+                  <div class="skeleton"><i></i><i></i><i></i><i></i><i></i></div>
+                  <p id="placeholderText">Reading your Figma design…</p>
+                </div>
+                <img id="liveImg" alt="The agent's browser, live" hidden>
+                <div class="beam"></div>
+              </div>
+            </figure>
+          </div>
+          <div id="lastCheck" class="last-check" hidden></div>
+          <div id="filmstrip" class="filmstrip"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Report ============ -->
+    <section id="view-report" class="view report-view" hidden>
+      <div class="report-head">
+        <div>
+          <span class="eyebrow">Audit report</span>
+          <p id="reportMeta" class="muted"></p>
+        </div>
+        <div class="downloads">
+          <a id="downloadPdf" class="btn primary sm" target="_blank">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>PDF report
+          </a>
+          <a id="downloadHtml" class="btn secondary sm" target="_blank">HTML</a>
+          <a id="downloadJson" class="btn secondary sm" download>JSON</a>
+        </div>
+      </div>
+
+      <p id="reportWarning" class="notice" hidden></p>
+      <div class="report-top">
+        <div id="scoreCard" class="card score-card"></div>
+        <div id="breakdown" class="breakdown"></div>
+      </div>
+
+      <h3 class="section-label">Screens <span class="hint-keys">Tip: use <kbd>↑</kbd> <kbd>↓</kbd> to step through issues</span></h3>
+      <nav id="tabs" class="screens" aria-label="Survey screens"></nav>
+      <div id="screen" class="screen"></div>
+    </section>
+  </main>
+
+  <div id="confetti" class="confetti" aria-hidden="true"></div>
+  <script src="app.js"></script>
+</body>
+</html>
