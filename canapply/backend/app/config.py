@@ -1,0 +1,54 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    database_url: str = "sqlite:///./canapply.db"
+    admin_token: str = "dev-admin-token"
+    cron_token: str = "dev-cron-token"
+    frontend_origin: str = "http://localhost:3000"
+
+    # AI (any OpenAI-compatible API; default is Google Gemini's free tier)
+    ai_api_key: str = ""
+    ai_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    ai_model: str = "gemini-flash-lite-latest"
+
+    # Email (Gmail: smtp.gmail.com + an App Password)
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    from_name: str = ""
+    send_daily_limit: int = 15
+    # The API checks for approved emails that are due every N minutes by itself (0 turns this off).
+    # GitHub Actions also calls /api/tasks/send, which wakes a sleeping free Render instance.
+    auto_send_minutes: int = 5
+    # Key for encrypting the email password saved from the dashboard. Defaults to one derived from ADMIN_TOKEN,
+    # so changing ADMIN_TOKEN means typing the email password again.
+    secret_key: str = ""
+
+    # Optional extra job sources that need a free key
+    jooble_api_key: str = ""   # Gulf, Pakistan, UK, US and 60+ countries
+    adzuna_app_id: str = ""    # UK, US, Europe, India, Australia...
+    adzuna_app_key: str = ""
+    # Extra company career boards to watch, comma separated, e.g. "greenhouse:vercel,ashby:linear,lever:toptal"
+    extra_boards: str = ""
+
+    max_job_age_days: int = 21
+
+    @property
+    def sqlalchemy_url(self) -> str:
+        url = self.database_url
+        if url.startswith("postgres://"):
+            url = "postgresql://" + url[len("postgres://"):]
+        if url.startswith("postgresql://"):
+            url = "postgresql+psycopg://" + url[len("postgresql://"):]
+        return url
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

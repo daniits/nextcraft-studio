@@ -1,0 +1,350 @@
+// =============================================================================
+//  Basit Oil Store — POS / Inventory / CRM
+//  SQLite (100% offline). Money is stored as Float rounded to 2 decimals (Rs.).
+//
+//  Stock unit convention (see lib/stock.ts):
+//    OIL      -> stock tracked in `totalLiters`; prices are per pack, per-liter
+//                price is derived (salePricePerPack / packSizeLiters).
+//    FILTER / OTHER -> stock tracked in `stockQty` (pieces); a "pack" = 1 piece.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ----------------------------------------------------------------------------
+// CRM
+// ----------------------------------------------------------------------------
+
+model Customer {
+  id        Int      @id @default(autoincrement())
+  name      String
+  /// WhatsApp format: 923001234567 (digits only)
+  phone     String?  @unique
+  /// Second mobile number (written as "0300… - 0311…" at POS). WhatsApp goes to `phone`.
+  phone2    String?
+  address   String?
+  /// Outstanding udhaar (customer owes the shop). Kept in sync by invoices & payments.
+  balance   Float    @default(0)
+  /// Earliest promised payment date of the outstanding balance (null when balance is 0)
+  udhaarDueDate DateTime?
+  /// Shown in "Customer Khata" (opened there, or has udhaar / khata entries)
+  khata     Boolean  @default(false)
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  vehicles Vehicle[]
+  invoices Invoice[]
+  payments CustomerPayment[]
+  charges  CustomerCharge[]
+
+  @@index([name])
+}
+
+model Vehicle {
+  id              Int       @id @default(autoincrement())
+  /// Display form, e.g. "LEA-1234"
+  number          String
+  /// Normalised alphanumerics only, e.g. "LEA1234" — used for matching/search
+  plateKey        String    @unique
+  model           String?
+  customerId      Int?
+  customer        Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  lastKm          Int?
+  nextKm          Int?
+  lastServiceDate DateTime?
+  /// Default = lastServiceDate + 2.5 months (configurable in Settings)
+  nextServiceDate DateTime?
+  /// Set when a reminder is queued for the current service cycle
+  lastReminderAt  DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  invoices Invoice[]
+
+  @@index([nextServiceDate])
+}
+
+model Worker {
+  id        Int      @id @default(autoincrement())
+  name      String
+  phone     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  invoices Invoice[]
+}
+
+// ----------------------------------------------------------------------------
+// Suppliers & Khata
+// ----------------------------------------------------------------------------
+
+model Supplier {
+  id            Int      @id @default(autoincrement())
+  name          String   @unique
+  contactPerson String?
+  phone         String?
+  address       String?
+  /// Remaining balance the shop owes this supplier (payable).
+  balance       Float    @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  transactions   SupplierTransaction[]
+  stockMovements StockMovement[]
+}
+
+/// type: PURCHASE | PAYMENT | RETURN | ADJUSTMENT
+///   PURCHASE   balance += totalBill - paidAmount
+///   PAYMENT    balance -= paidAmount
+///   RETURN     balance -= totalBill (value of goods returned)
+model SupplierTransaction {
+  id           Int      @id @default(autoincrement())
+  supplierId   Int
+  supplier     Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  type         String
+  billNo       String?
+  totalBill    Float    @default(0)
+  paidAmount   Float    @default(0)
+  /// Signed effect on supplier balance (+ increases payable)
+  balanceDelta Float
+  balanceAfter Float
+  note         String?
+  date         DateTime @default(now())
+  createdAt    DateTime @default(now())
+
+  stockMovements StockMovement[]
+
+  @@index([supplierId, date])
+}
+
+// ----------------------------------------------------------------------------
+// Inventory
+// ----------------------------------------------------------------------------
+
+/// type: OIL | FILTER | OTHER
+/// subType: for FILTER -> OIL_FILTER | AIR_FILTER | AC_FILTER | FUEL_FILTER | <custom>
+///          for OTHER  -> free text custom type (e.g. "Coolant", "Brake Oil")
+model Product {
+  id                   Int      @id @default(autoincrement())
+  name                 String
+  type                 String
+  subType              String?
+  brand                String?
+  /// Manufacturer barcode, or auto-generated Code128 (BA000123)
+  barcode              String?  @unique
+  /// OIL only: size of one sealed pack in liters (1, 3, 4, 5 ...)
+  packSizeLiters       Float?
+  /// OIL only: total liters in stock (sealed + open)
+  totalLiters          Float    @default(0)
+  /// Non-oil: pieces in stock
+  stockQty             Float    @default(0)
+  purchasePricePerPack Float    @default(0)
+  salePricePerPack     Float    @default(0)
+  /// OIL only: salePricePerPack / packSizeLiters (auto computed on save)
+  salePricePerLiter    Float?
+  /// Low-stock alert when stock < minPacks packs (default 2)
+  minPacks             Float    @default(2)
+  isActive             Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  stockMovements StockMovement[]
+  invoiceItems   InvoiceItem[]
+
+  @@index([name])
+  @@index([type])
+}
+
+/// type: PURCHASE | SALE | RETURN_TO_SUPPLIER | DAMAGE | ADJUSTMENT | SALE_VOID
+/// quantity is in liters for OIL, pieces otherwise. Signed: + in, - out.
+model StockMovement {
+  id                    Int                  @id @default(autoincrement())
+  productId             Int
+  product               Product              @relation(fields: [productId], references: [id], onDelete: Cascade)
+  type                  String
+  quantity              Float
+  /// Cost per liter (oil) or per piece at time of movement
+  unitCost              Float                @default(0)
+  /// |quantity| * unitCost — for DAMAGE this is the recorded loss
+  totalValue            Float                @default(0)
+  stockAfter            Float
+  reason                String?
+  supplierId            Int?
+  supplier              Supplier?            @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  supplierTransactionId Int?
+  supplierTransaction   SupplierTransaction? @relation(fields: [supplierTransactionId], references: [id], onDelete: SetNull)
+  invoiceId             Int?
+  invoice               Invoice?             @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  createdAt             DateTime             @default(now())
+
+  @@index([productId, createdAt])
+  @@index([type, createdAt])
+}
+
+// ----------------------------------------------------------------------------
+// POS
+// ----------------------------------------------------------------------------
+
+model Invoice {
+  id              Int       @id @default(autoincrement())
+  invoiceNo       String    @unique
+  customerId      Int?
+  customer        Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  vehicleId       Int?
+  vehicle         Vehicle?  @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  workerId        Int?
+  worker          Worker?   @relation(fields: [workerId], references: [id], onDelete: SetNull)
+  // Snapshots so history stays correct if master data is edited later
+  customerName    String?
+  customerPhone   String?
+  vehicleNumber   String?
+  vehicleModel    String?
+  workerName      String?
+  presentKm       Int?
+  nextKm          Int?
+  nextServiceDate DateTime?
+  subtotal        Float
+  discount        Float     @default(0)
+  total           Float
+  paidAmount      Float
+  /// Udhaar added to customer balance by this invoice
+  remaining       Float     @default(0)
+  /// Sum of item cost (for profit reporting)
+  costTotal       Float     @default(0)
+  /// Service checklist confirmed at checkout (printed on the reminder tag).
+  /// True even when the customer brought their own filter (no stock line).
+  oilFilter       Boolean   @default(false)
+  airFilter       Boolean   @default(false)
+  acFilter        Boolean   @default(false)
+  /// Promised payment date for this invoice's remaining (udhaar)
+  dueDate         DateTime?
+  note            String?
+  createdAt       DateTime  @default(now())
+
+  items          InvoiceItem[]
+  payments       CustomerPayment[]
+  stockMovements StockMovement[]
+  messages       MessageQueue[]
+
+  @@index([createdAt])
+  @@index([vehicleNumber])
+  @@index([customerPhone])
+}
+
+model InvoiceItem {
+  id          Int      @id @default(autoincrement())
+  invoiceId   Int
+  invoice     Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  /// null for non-stock lines (e.g. labour / service charge)
+  productId   Int?
+  product     Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  name        String
+  productType String
+  subType     String?
+  /// liters for OIL, pieces otherwise
+  quantity    Float
+  /// "L" or "pcs"
+  unit        String
+  /// per liter (OIL) or per piece
+  unitPrice   Float
+  total       Float
+  unitCost    Float    @default(0)
+}
+
+model CustomerPayment {
+  id           Int      @id @default(autoincrement())
+  customerId   Int
+  customer     Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  invoiceId    Int?
+  invoice      Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  amount       Float
+  method       String   @default("CASH")
+  balanceAfter Float
+  note         String?
+  createdAt    DateTime @default(now())
+
+  @@index([customerId, createdAt])
+}
+
+/// Udhaar written straight into the customer khata ("Naam") without a POS bill,
+/// e.g. old register entries or goods given on credit. Balance += amount - paid.
+model CustomerCharge {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  billNo     String?
+  amount     Float
+  paid       Float    @default(0)
+  note       String?
+  date       DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  @@index([customerId, date])
+}
+
+// ----------------------------------------------------------------------------
+// WhatsApp queue & settings
+// ----------------------------------------------------------------------------
+
+/// type: BILL | REMINDER | CUSTOM
+/// status: PENDING | SENDING | SENT | FAILED
+/// For BILL, the PDF is regenerated from invoiceId at send time (no files on disk).
+model MessageQueue {
+  id          Int       @id @default(autoincrement())
+  phone       String
+  type        String
+  body        String
+  invoiceId   Int?
+  invoice     Invoice?  @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  vehicleId   Int?
+  status      String    @default("PENDING")
+  attempts    Int       @default(0)
+  lastError   String?
+  scheduledAt DateTime  @default(now())
+  sentAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([status, scheduledAt])
+}
+
+// ----------------------------------------------------------------------------
+// Shop expenses (chai, rent, bijli, salary ...)
+// ----------------------------------------------------------------------------
+
+model Expense {
+  id        Int      @id @default(autoincrement())
+  /// day the money was spent
+  date      DateTime @default(now())
+  /// e.g. "Chai", "Shop Rent", "Bijli" or any custom text
+  category  String
+  /// optional item count, e.g. 3 (chai). amount = quantity × unitPrice when both are set
+  quantity  Float?
+  /// optional price of one item, e.g. Rs 50 per chai
+  unitPrice Float?
+  amount    Float
+  /// who was paid (optional) — e.g. landlord, chai wala
+  paidTo    String?
+  /// CASH | BANK | EASYPAISA | JAZZCASH
+  method    String   @default("CASH")
+  note      String?
+  /// false = taken on credit (e.g. chai parchi), paid later from "Hisaab"
+  isPaid    Boolean  @default(true)
+  paidAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([date])
+  @@index([isPaid])
+  @@index([category, date])
+}
+
+model Setting {
+  key   String @id
+  value String
+}

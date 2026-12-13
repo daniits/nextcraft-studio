@@ -1,0 +1,56 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html { color-scheme: dark; scroll-behavior: smooth; }
+body { @apply bg-ink-950 font-sans text-slate-200 antialiased; }
+::selection { @apply bg-brand-500/40 text-white; }
+
+/* Thin, quiet scrollbars */
+* { scrollbar-width: thin; scrollbar-color: rgba(130, 133, 244, 0.25) transparent; }
+
+@layer components {
+  .card { @apply rounded-2xl border border-white/[0.07] bg-ink-900/70 shadow-card backdrop-blur-sm; }
+  .card-hover { @apply transition hover:border-brand-400/30 hover:bg-ink-850/80; }
+
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-primary { @apply btn bg-brand-gradient bg-[length:200%_100%] text-white shadow-glow hover:bg-right; }
+  .btn-ghost { @apply btn border border-white/10 bg-white/[0.03] text-slate-200 hover:border-white/20 hover:bg-white/[0.07]; }
+  .btn-danger { @apply btn border border-rose-400/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20; }
+
+  .input { @apply w-full rounded-xl border border-white/10 bg-ink-850 px-3 py-2 text-sm text-slate-100 transition placeholder:text-slate-500 focus:border-brand-400/60 focus:outline-none focus:ring-4 focus:ring-brand-500/15 disabled:opacity-60; }
+  .chip { @apply inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition; }
+  .chip-on { @apply border-brand-400/50 bg-brand-500/15 text-brand-200; }
+  .chip-off { @apply border-white/10 text-slate-400 hover:border-white/20 hover:text-slate-200; }
+  .label { @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400; }
+
+  .text-gradient { @apply bg-brand-gradient bg-clip-text text-transparent; }
+  .page-title { @apply font-display text-3xl font-bold tracking-tight text-white; }
+  .eyebrow { @apply text-xs font-semibold uppercase tracking-[0.18em] text-brand-300; }
+
+  /* Faint grid used behind hero sections */
+  .bg-grid {
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    background-size: 44px 44px;
+  }
+  /* Gradient hairline border for highlighted cards */
+  .ring-gradient { position: relative; }
+  .ring-gradient::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 1px;
+    border-radius: inherit;
+    background: linear-gradient(135deg, rgba(100, 102, 237, 0.7), rgba(68, 140, 190, 0.2), rgba(29, 180, 149, 0.7));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
