@@ -1,0 +1,9 @@
+[
+  {
+    "AllowedOrigins": ["https://www.nkstudiorjp.com", "https://nkstudiorjp.com", "https://nk-studio-films.vercel.app", "http://localhost:3000"],
+    "AllowedMethods": ["PUT", "GET", "HEAD"],
+    "AllowedHeaders": ["content-type", "content-length"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]

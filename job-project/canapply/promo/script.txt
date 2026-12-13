@@ -1,0 +1,11 @@
+I applied to over twenty jobs from Pakistan. Most of them never had a chance.
+US only. UK right to work. No visa sponsorship. Hidden deep inside the job post.
+One rejection came in minutes.
+So instead of applying harder, I built an AI agent that applies smarter.
+Every night, it collects new jobs from nine sources around the world.
+Then it reads every post and answers one question: can someone in Pakistan actually apply?
+It shows the exact line it decided on, so I can check it myself.
+It scores every job against my real skills.
+And it writes an honest email. Nothing is sent until I approve it.
+Python, FastAPI, Next.js and AI. I call it CanApply.
+Want it for your job search? Comment APPLY, and I'll send you early access.

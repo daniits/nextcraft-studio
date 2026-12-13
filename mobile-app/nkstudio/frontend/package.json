@@ -1,0 +1,50 @@
+{
+  "name": "frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "prisma generate && next build",
+    "start": "next start",
+    "lint": "eslint",
+    "build:app": "next build && node scripts/strip-admin.mjs && cap sync android",
+    "android": "npm run build:app && cap open android",
+    "android:run": "npm run build:app && cap run android",
+    "apk": "npm run build:app && cd android && gradlew.bat assembleDebug",
+    "aab": "npm run build:app && cd android && gradlew.bat bundleRelease",
+    "postinstall": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:studio": "prisma studio",
+    "db:deploy:pg": "node scripts/db-apply.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.4.0",
+    "@aws-sdk/client-s3": "3.1159.0",
+    "@aws-sdk/s3-request-presigner": "3.1159.0",
+    "@capacitor-community/admob": "8.2.1",
+    "@capacitor/android": "8.5.3",
+    "@capacitor/core": "8.5.3",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "bcryptjs": "3.0.3",
+    "next": "16.4.6",
+    "next-auth": "5.0.0-beta.32",
+    "pg": "8.23.1",
+    "qrcode.react": "^4.2.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.5.3",
+    "@types/node": "^20",
+    "@types/pg": "8.23.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.6",
+    "prisma": "7.10.1",
+    "typescript": "^5"
+  }
+}

@@ -1,0 +1,146 @@
+// ============================================================================
+//  Studio SaaS — multi-tenant schema
+//  Every tenant-owned row carries `studioId`; all dashboard queries filter by
+//  session.user.studioId (see lib/api.ts → requireStudio()).
+// ============================================================================
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum PlanType {
+  FREE
+  PRO
+  ENTERPRISE
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+}
+
+/// Website booking: AWAITING_CLIENT (client must confirm on WhatsApp) → REQUEST (studio confirms) → CONFIRMED.
+/// CANCELLED = cancelled by the client.
+enum BookingStatus {
+  AWAITING_CLIENT
+  REQUEST
+  CONFIRMED
+  CANCELLED
+}
+
+enum PropStatus {
+  AVAILABLE
+  ON_EVENT
+  MAINTENANCE
+}
+
+model Studio {
+  id               String   @id @default(uuid()) @db.Uuid
+  ownerEmail       String   @unique
+  passwordHash     String
+  studioName       String
+  slug             String   @unique
+  logoUrl          String?
+  whatsappNumber   String?
+  planType         PlanType @default(FREE)
+  storageUsedBytes BigInt   @default(0)
+  /// Team members: [{ name, phone }] — gear "assigned to" dropdown + WhatsApp duty messages
+  team             Json     @default("[]")
+  createdAt        DateTime @default(now())
+
+  events Event[]
+  photos Photo[]
+  props  PropItem[]
+}
+
+model Event {
+  id            String        @id @default(uuid()) @db.Uuid
+  studioId      String        @db.Uuid
+  studio        Studio        @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  clientName    String
+  clientPhone   String?
+  /// Display label, derived from `schedule` when present (e.g. "Mehndi · Barat · Walima")
+  eventType     String
+  /// First function's date (used for sorting); derived from `schedule` when present
+  eventDate     DateTime      @db.Date
+  /// Functions of this booking: [{ type, date: "YYYY-MM-DD", time?: "HH:MM" }] — null on older events
+  schedule      Json?
+  venue         String
+  /// 6-digit gallery PIN, unique across all studios (guests only type the PIN)
+  pinCode       String        @unique @db.Char(6)
+  paymentStatus PaymentStatus @default(PENDING)
+  autoWatermark Boolean       @default(true)
+  /// Hide high-res downloads until paymentStatus is PAID
+  lockDownloads Boolean       @default(true)
+  /// Package price in PKR (null = no bill yet)
+  totalAmount   Int?
+  /// Amount received so far in PKR
+  paidAmount    Int           @default(0)
+  /// REQUEST = booked by the client on the website, waiting for the studio to confirm
+  bookingStatus BookingStatus @default(CONFIRMED)
+  /// Package chosen on the website, e.g. "Royal Shaadi (Deal 2)"
+  packageName   String?
+  createdAt     DateTime      @default(now())
+
+  photos Photo[]
+  props  PropItem[]
+
+  @@index([studioId, eventDate])
+}
+
+model Photo {
+  id            String    @id @default(uuid()) @db.Uuid
+  eventId       String    @db.Uuid
+  event         Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  studioId      String    @db.Uuid
+  studio        Studio    @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  fileName      String
+  r2Key         String    @unique
+  publicUrl     String?
+  isFavorited   Boolean   @default(false)
+  /// When the client last hearted it — powers the live "Client Favourites" feed
+  favoritedAt   DateTime?
+  fileSizeBytes BigInt
+  createdAt     DateTime  @default(now())
+
+  @@index([eventId, createdAt])
+  @@index([studioId, isFavorited])
+}
+
+model PropItem {
+  id         String     @id @default(uuid()) @db.Uuid
+  studioId   String     @db.Uuid
+  studio     Studio     @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  itemName   String
+  category   String
+  /// Serial number / body number, e.g. "Body #2 · SN 4519"
+  serial     String?
+  /// Free note, e.g. "Motor recalibration"
+  note       String?
+  status     PropStatus @default(AVAILABLE)
+  assignedTo String?
+  eventId    String?    @db.Uuid
+  event      Event?     @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  @@index([studioId, status])
+}
+
+/// WhatsApp booking bot: where each chat is in the booking conversation
+model WaSession {
+  /// Client's WhatsApp number (wa_id), e.g. 923001234567
+  phone         String    @id
+  state         String    @default("idle")
+  data          Json      @default("{}")
+  /// Last processed message id (Meta can deliver the same webhook twice)
+  lastMessageId String?
+  /// Bot stays quiet until then (client asked for a person)
+  pausedUntil   DateTime?
+  updatedAt     DateTime  @updatedAt
+}
