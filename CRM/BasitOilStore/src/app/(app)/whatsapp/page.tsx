@@ -2,21 +2,25 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
-  AlertCircle, BellRing, CalendarClock, ScrollText, CheckCheck, Clock, Loader2, LogOut, MessageCircle, MessageSquarePlus, Plug, QrCode, Receipt, RefreshCw, RotateCcw, Send, Smartphone, Trash2,
+  AlertCircle, BellRing, CalendarClock, Copy, Gauge, KeyRound, ScrollText, CheckCheck, Clock, Loader2, LogOut, MessageCircle, MessageSquarePlus, Plug, QrCode, Receipt, RefreshCw, RotateCcw, Send, Smartphone, Trash2,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
+import { PhoneFields, joinPhones } from "@/components/phone-fields";
 import { Button } from "@/components/ui/button";
 import { askConfirm } from "@/components/ui-guard";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Field, Input } from "@/components/ui/input";
+import { Field } from "@/components/ui/input";
 import { api, useApi } from "@/lib/api-client";
-import { cn, formatDate, formatDateTime, prettyPhone } from "@/lib/utils";
+import { cn, formatDate, formatDateTime, phoneList, prettyPhone } from "@/lib/utils";
 import Link from "next/link";
 import { Plate } from "@/components/service-history";
 import type { Message } from "@/lib/types";
 
+interface WAPackage { shopId: string; limit: number; used: number; remaining: number; renewedAt: string | null }
+
 interface WAStatus {
+  package: WAPackage;
   status: "DISCONNECTED" | "CONNECTING" | "QR" | "CONNECTED" | "LOGGED_OUT";
   qrDataUrl: string | null;
   me: { id: string; name?: string } | null;
@@ -25,7 +29,7 @@ interface WAStatus {
 }
 
 type QueueRow = Message & { invoice: { invoiceNo: string } | null };
-type Upcoming = { id: number; number: string; model: string | null; nextKm: number | null; nextServiceDate: string; lastServiceDate: string | null; customer: { id: number; name: string; phone: string | null } | null };
+type Upcoming = { id: number; number: string; model: string | null; nextKm: number | null; nextServiceDate: string; lastServiceDate: string | null; customer: { id: number; name: string; phone: string | null; phone2: string | null } | null };
 
 const dayDiff = (d: string) => Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
 
@@ -50,7 +54,9 @@ export default function WhatsAppPage() {
   const [showLog, setShowLog] = useState(false);
   const log = useApi<string[]>(showLog ? "/api/whatsapp/log" : null);
   const [sendOpen, setSendOpen] = useState(false);
-  const [msg, setMsg] = useState({ phone: "", body: "" });
+  const [msg, setMsg] = useState({ phone: "", phone2: "", body: "" });
+  const [renewOpen, setRenewOpen] = useState(false);
+  const [code, setCode] = useState("");
 
   useEffect(() => {
     const t = setInterval(() => {
@@ -87,6 +93,18 @@ export default function WhatsAppPage() {
     } catch (e) {
       toast.error((e as Error).message);
       return false;
+    }
+  };
+
+  const renew = async () => {
+    try {
+      const r = await api<WAPackage>("/api/whatsapp/renew", { body: { code } });
+      toast.success(`Package renew ho gaya: ${r.limit.toLocaleString("en-PK")} messages`);
+      setCode("");
+      setRenewOpen(false);
+      reloadStatus();
+    } catch (e) {
+      toast.error((e as Error).message);
     }
   };
 
@@ -158,6 +176,8 @@ export default function WhatsAppPage() {
           )}
         </div>
 
+        {wa?.package && <PackageCard p={wa.package} waiting={count("PENDING")} onRenew={() => setRenewOpen(true)} />}
+
         {/* ---- counts + actions ---- */}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <CountCard label="Line mein" value={count("PENDING")} cls="bg-amber-500/15 text-amber-600" icon={<Clock className="h-5 w-5" />} active={filter === "PENDING"} onClick={() => setFilter(filter === "PENDING" ? "" : "PENDING")} />
@@ -192,7 +212,7 @@ export default function WhatsAppPage() {
                     <Link href={`/vehicles/${v.id}`} className="hover:opacity-75"><Plate number={v.number} className="text-xs" /></Link>
                     <div className="min-w-40 flex-1">
                       <div className="font-semibold">{v.customer?.name ?? "-"}</div>
-                      <div className="text-xs text-muted-foreground">{v.customer?.phone ? prettyPhone(v.customer.phone) : "Phone nahi: reminder nahi ja sakta"}</div>
+                      <div className="text-xs text-muted-foreground">{v.customer?.phone ? phoneList(v.customer.phone, v.customer.phone2).map((n) => prettyPhone(n)).join(" · ") : "Phone nahi: reminder nahi ja sakta"}</div>
                     </div>
                     {v.nextKm != null && <span className="text-xs text-muted-foreground">Agla {v.nextKm.toLocaleString("en-PK")} KM</span>}
                     <span className="text-xs">{formatDate(v.nextServiceDate)}</span>
@@ -288,6 +308,21 @@ export default function WhatsAppPage() {
         </Card>
       </div>
 
+      <Dialog open={renewOpen} onOpenChange={setRenewOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Renewal code</DialogTitle>
+            <DialogDescription>Code aam tor par WhatsApp par khud lag jata hai. Na lage to wahi code yahan paste karein.</DialogDescription>
+          </DialogHeader>
+          <textarea autoFocus rows={4} value={code} onChange={(e) => setCode(e.target.value)} placeholder="BOS1-…"
+            className="w-full resize-none break-all rounded-xl border border-input bg-card px-3 py-2.5 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRenewOpen(false)}>Cancel</Button>
+            <Button disabled={!code.trim()} onClick={renew}><KeyRound /> Renew karein</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={sendOpen} onOpenChange={setSendOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
@@ -299,7 +334,7 @@ export default function WhatsAppPage() {
               </div>
             </div>
           </DialogHeader>
-          <Field label="Mobile number"><Input autoFocus placeholder="0300-1234567" value={msg.phone} onChange={(e) => setMsg({ ...msg, phone: e.target.value })} /></Field>
+          <Field label="Mobile number"><PhoneFields phone={msg.phone} phone2={msg.phone2} onChange={(phone, phone2) => setMsg({ ...msg, phone, phone2 })} /></Field>
           <Field label="Message">
             <textarea rows={5} value={msg.body} onChange={(e) => setMsg({ ...msg, body: e.target.value })} placeholder="Assalam o Alaikum…"
               className="w-full resize-y rounded-xl border border-input bg-card px-3 py-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
@@ -315,8 +350,8 @@ export default function WhatsAppPage() {
               className="bg-[#128c7e] text-white hover:bg-[#0f7a6e]"
               disabled={!msg.phone || !msg.body}
               onClick={async () => {
-                if (await queueAction({ action: "send", phone: msg.phone, body: msg.body }, "Message line mein lag gaya")) {
-                  setMsg({ phone: "", body: "" });
+                if (await queueAction({ action: "send", phone: joinPhones(msg.phone, msg.phone2), body: msg.body }, "Message line mein lag gaya")) {
+                  setMsg({ phone: "", phone2: "", body: "" });
                   setSendOpen(false);
                 }
               }}
@@ -327,6 +362,52 @@ export default function WhatsAppPage() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/** Paid message package: how many messages are used / left, and the shop id needed to renew it. */
+function PackageCard({ p, waiting, onRenew }: { p: WAPackage; waiting: number; onRenew: () => void }) {
+  const over = p.remaining === 0;
+  const low = !over && p.remaining <= 100;
+  const n = (v: number) => v.toLocaleString("en-PK");
+  const copyId = async () => {
+    try {
+      await navigator.clipboard.writeText(p.shopId);
+      toast.success("Shop ID copy ho gayi");
+    } catch {
+      toast.error("Copy nahi hui, Shop ID khud likh lein");
+    }
+  };
+  return (
+    <Card className={cn(over && "border-destructive/50 bg-destructive/5", low && "border-amber-500/50 bg-amber-500/5")}>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-4 p-5">
+        <div className={cn("flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl", over ? "bg-destructive/10 text-destructive" : low ? "bg-amber-500/15 text-amber-600" : "bg-emerald-500/10 text-emerald-600")}>
+          <Gauge className="h-6 w-6" />
+        </div>
+        <div className="min-w-64 flex-1">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-2xl font-black">{n(p.used)}</span>
+            <span className="text-sm text-muted-foreground">/ {n(p.limit)} messages bheje</span>
+            <span className={cn("ml-auto text-sm font-bold", over ? "text-destructive" : low ? "text-amber-700" : "text-emerald-700")}>{over ? "Package khatam" : `${n(p.remaining)} baqi`}</span>
+          </div>
+          <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-muted">
+            <div className={cn("h-full rounded-full transition-all", over ? "bg-destructive" : low ? "bg-amber-500" : "bg-emerald-500")} style={{ width: `${Math.min(100, (p.used / p.limit) * 100)}%` }} />
+          </div>
+          <div className={cn("mt-1.5 text-xs", over ? "font-semibold text-destructive" : "text-muted-foreground")}>
+            {over
+              ? `Messages ruk gaye hain${waiting ? ` (${n(waiting)} line mein)` : ""}. Package renew karwayein, phir khud jana shuru ho jayenge.`
+              : p.renewedAt ? `Aakhri renew: ${formatDate(p.renewedAt)}` : "Pehla package"}
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={copyId} title="Shop ID copy karein" className="rounded-xl border bg-card px-3 py-1.5 text-left hover:bg-accent">
+            <span className="block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Shop ID</span>
+            <span className="flex items-center gap-1.5 font-mono text-sm font-bold">{p.shopId} <Copy className="h-3.5 w-3.5 text-muted-foreground" /></span>
+          </button>
+          <Button variant={over ? "default" : "outline"} onClick={onRenew}><KeyRound /> Code daalein</Button>
+        </div>
+      </div>
+    </Card>
   );
 }
 

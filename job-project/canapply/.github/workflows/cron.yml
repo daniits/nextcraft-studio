@@ -1,10 +1,10 @@
 name: CanApply schedule
 
-# Times are UTC. 16:00 UTC = 9:00 pm in Pakistan.
+# Times are UTC. 03:00 UTC = 8:00 am in Pakistan.
 on:
   schedule:
-    - cron: "0 16 * * *"     # collect new jobs every evening
-    - cron: "*/10 * * * *"   # send approved emails that are due
+    - cron: "0 3 * * *"      # collect new jobs every morning, 8:00 am Pakistan
+    - cron: "*/30 * * * *"   # send approved emails that are due (every 30 min keeps a private repo inside the free Actions minutes)
     - cron: "30 4 * * *"     # 9:30 am Pakistan: make follow-up drafts
   workflow_dispatch:
     inputs:
@@ -20,7 +20,7 @@ jobs:
         id: pick
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then t="${{ github.event.inputs.task }}";
-          elif [ "${{ github.event.schedule }}" = "0 16 * * *" ]; then t=collect;
+          elif [ "${{ github.event.schedule }}" = "0 3 * * *" ]; then t=collect;
           elif [ "${{ github.event.schedule }}" = "30 4 * * *" ]; then t=followups;
           else t=send; fi
           echo "task=$t" >> "$GITHUB_OUTPUT"

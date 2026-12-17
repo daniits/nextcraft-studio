@@ -199,7 +199,7 @@ export async function editInvoice(id: number, input: EditInput) {
     if (shift) await tx.customerPayment.updateMany({ where: { invoiceId: id }, data: { createdAt } });
 
     if (inv.customerId && input.phone !== undefined) {
-      // numbers typed on the bill also go on the customer (first = WhatsApp, second = phone2)
+      // numbers typed on the bill also go on the customer (first = phone, second = phone2)
       const [ph, ph2] = splitPhones(input.phone);
       const c = await tx.customer.findUnique({ where: { id: inv.customerId } });
       if (c && ph) {

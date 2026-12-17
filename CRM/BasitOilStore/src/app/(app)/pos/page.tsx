@@ -119,7 +119,7 @@ export default function PosPage() {
   const [dueDate, setDueDate] = useState("");
   /** "" = today; yyyy-mm-dd = bill of an earlier day */
   const [billDate, setBillDate] = useState("");
-  const [done, setDone] = useState<{ invoiceId: number; invoiceNo: string; total: number; remaining: number; change: number; whatsappQueued: boolean } | null>(null);
+  const [done, setDone] = useState<{ invoiceId: number; invoiceNo: string; total: number; remaining: number; change: number; /** numbers the bill goes to */ whatsappQueued: number } | null>(null);
   /** "Stock add karein" from a cart line — top up a product's stock without leaving POS. */
   const [stockAdd, setStockAdd] = useState<{ product: Product; qty: string; price: string; saving: boolean } | null>(null);
 
@@ -479,7 +479,7 @@ export default function PosPage() {
         body: {
           customerId: c.customerId,
           customerName: c.customerName || null,
-          // "first - second": the server stores the first as WhatsApp number and the second as phone2
+          // "first - second": the server stores the first as phone and the second as phone2
           phone: [c.phone, c.phone2 ?? ""].map((p) => p.trim()).filter(Boolean).join(" - ") || null,
           vehicleNumber: c.vehicleNumber || null,
           vehicleModel: c.vehicleModel || null,
@@ -541,7 +541,7 @@ export default function PosPage() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  // up to 2 numbers: "0300-1234567 - 0311-7654321" (WhatsApp goes to the first)
+  // up to 2 numbers: "0300-1234567 - 0311-7654321" (WhatsApp goes to both)
   const validPhone = (v: string) => !v.trim() || /^92\d{10}$/.test(splitPhones(v)[0] ?? "");
   const phoneOk = validPhone(form.phone);
   const phone2Ok = validPhone(form.phone2 ?? "");
@@ -654,7 +654,7 @@ export default function PosPage() {
                     label="Mobile (WhatsApp)"
                     hint={
                       !phoneOk || !phone2Ok ? <span className="text-destructive">03XX-XXXXXXX likhein</span>
-                      : form.phone && phone2Shown && form.phone2 ? "WhatsApp pehle number par jayega"
+                      : form.phone && phone2Shown && form.phone2 ? "WhatsApp dono numbers par jayega"
                       : undefined
                     }
                   >
@@ -1177,9 +1177,9 @@ export default function PosPage() {
                   ? "Print nahi hua: chahiye to neeche se print karein"
                   : `${[doneHow.receipt && "Receipt", doneHow.tag && "Tag"].filter(Boolean).join(" + ")} print ho gaya`}
               </div>
-              {done?.whatsappQueued && (
+              {!!done?.whatsappQueued && (
                 <div className="flex items-center gap-2 rounded-xl bg-[#25d366]/10 px-4 py-2.5 text-sm font-medium text-[#128c7e]">
-                  <span>💬</span> WhatsApp par bill bheja ja raha hai
+                  <span>💬</span> WhatsApp par bill bheja ja raha hai{done.whatsappQueued > 1 ? ` (${done.whatsappQueued} numbers par)` : ""}
                 </div>
               )}
             </div>

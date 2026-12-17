@@ -7,7 +7,7 @@ import { IconCheck, IconMail, IconSearch, IconX } from "@/components/Icons";
 import type { Eligibility, Facets } from "@/lib/api";
 
 export type Filters = { market: string; elig: string; status: string; minScore: number; q: string; sort: "fit" | "newest"; days: number; hasEmail: boolean };
-export const DEFAULTS: Filters = { market: "all", elig: "open,visa", status: "new", minScore: 40, q: "", sort: "fit", days: 0, hasEmail: false };
+export const DEFAULTS: Filters = { market: "all", elig: "open,visa", status: "new", minScore: 40, q: "", sort: "fit", days: 5, hasEmail: false };
 
 const ELIG_KEYS: Eligibility[] = ["open", "visa", "unclear", "restricted"];
 const ELIG_HINT: Record<Eligibility, string> = {
@@ -21,7 +21,7 @@ const MARKETS: [string, string][] = [
 ];
 const STATUS = [["new", "New"], ["saved", "Saved"], ["drafted", "Drafted"], ["applied", "Applied"], ["skipped", "Skipped"], ["all", "All"]] as const;
 const FIT = [[0, "Any"], [40, "40+"], [60, "60+"], [75, "75+"]] as const;
-const POSTED = [[0, "Any time"], [1, "Last 24 hours"], [3, "Last 3 days"], [7, "Last week"], [14, "Last 2 weeks"]] as const;
+const POSTED = [[1, "Today"], [3, "3 days"], [5, "5 days"], [14, "2 weeks"], [0, "Any time"]] as const;
 
 /** "all" or a comma list -> the selected keys (empty set = everything). */
 const parseSet = (v: string) => new Set(v === "all" ? [] : v.split(",").filter(Boolean));
@@ -129,9 +129,8 @@ export default function JobFilterPanel({ f, setF, facets, total }: { f: Filters;
               </button>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-2 lg:flex">
+          <div className="flex">
             <Select label="Sort" value={f.sort} onChange={(v) => set("sort", v)} options={[["fit", "Best fit"], ["newest", "Newest"]] as const} />
-            <Select label="Posted" value={f.days} onChange={(v) => set("days", v)} options={POSTED} />
           </div>
         </div>
 
@@ -208,6 +207,27 @@ export default function JobFilterPanel({ f, setF, facets, total }: { f: Filters;
                 {allMarkets ? "Hide empty" : `+${empty} more with no jobs`}
               </button>
             )}
+          </div>
+        </div>
+
+        {/* Posted: how fresh */}
+        <div>
+          <SectionLabel>Posted</SectionLabel>
+          <div className="inline-flex max-w-full flex-wrap gap-1 rounded-xl border border-white/[0.08] bg-ink-850 p-1">
+            {POSTED.map(([d, l]) => {
+              const on = f.days === d;
+              const n = facets?.days?.[String(d)];
+              return (
+                <button key={d} onClick={() => set("days", d)} aria-pressed={on}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    on ? "bg-brand-500/25 text-white shadow-[inset_0_0_0_1px_rgba(130,133,244,0.35)]" : "text-slate-400 hover:bg-white/[0.04] hover:text-slate-200"
+                  } ${n === 0 && !on ? "opacity-50" : ""}`}>
+                  {d === 1 && <span className={`h-1.5 w-1.5 rounded-full ${n ? "bg-mint-400 animate-pulse" : "bg-slate-600"}`} />}
+                  {l}
+                  {n !== undefined && <span className="text-[11px] font-bold tabular-nums opacity-70">{n}</span>}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

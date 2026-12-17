@@ -29,11 +29,11 @@ RESTRICT_PATTERNS = [
 ]
 VISA_PATTERNS = [
     r"\bvisa sponsorship (is )?(available|provided|offered|possible)\b",
-    r"\b(we|will|can|happy to) sponsor\b",
+    r"\b(we|will|can|happy to) sponsor (your |a |the |work |h-?1b |employment )*visas?\b",
     r"\bsponsor(ship)? (your |a |the )?(work )?visa\b",
     r"\bvisas? (provided|included|support|covered|assistance)\b",
-    r"\bvisa (and|&|/) relocation\b",
-    r"\brelocation (and|&|/) visa\b",
+    r"\bvisa\s*(and|&|/|\+)\s*relocation\b",
+    r"\brelocation\s*(and|&|/|\+)\s*visa\b",
 ]
 # Relocation help alone is often only for moves inside the same country, so it is not proof of a visa.
 RELOCATION_PATTERNS = [
@@ -48,7 +48,10 @@ OTHER_PLACES = (
     r"\b(us|u\.s\.?|usa|united states|americas?|north america|latam|latin america|canada|uk|u\.k\.|united kingdom|england|"
     r"london|europe|eu|germany|france|spain|portugal|netherlands|ireland|poland|romania|brazil|mexico|argentina|colombia|"
     r"india|philippines|australia|new zealand|japan|singapore|california|new york|nyc|texas|seattle|san francisco|boston|"
-    r"austin|chicago|toronto|vancouver|berlin|paris|amsterdam|dublin)(?!\w)"
+    r"austin|chicago|toronto|vancouver|berlin|paris|amsterdam|dublin|korea|south korea|china|hong kong|taiwan|vietnam|"
+    r"thailand|malaysia|indonesia|israel|turkey|south africa|nigeria|kenya|egypt|italy|sweden|norway|denmark|finland|"
+    r"switzerland|austria|belgium|czech|estonia|latvia|lithuania|slovenia|greece|hungary|bulgaria|croatia|serbia|ukraine|"
+    r"chile|peru|uruguay|costa rica)(?!\w)"
 )
 US_HINTS = [
     r"401\(k\)", r"\bw-?2\b", r"\b(u\.s\.|us|united states) (based|residents?|time ?zones?|hours|benefits|citizens?)\b",
@@ -79,6 +82,9 @@ def _location_is_elsewhere(location: str) -> bool:
     loc = location.lower().strip()
     if not loc or loc in {"remote", "remote job", "not stated", "n/a"}:
         return False
+    # "Fully remote", "Remote (distributed)", "Home based": says how, not where.
+    if re.fullmatch(r"[\s(),/|·–-]*((fully|100%|remote|distributed|flexible|home[- ]based|work from home|wfh|job)[\s(),/|·–-]*)+", loc):
+        return False
     if re.search(rf"{HOME_COUNTRY}|{PK_CITIES}|worldwide|anywhere|global|asia|apac|emea", loc):
         return False
     return True
@@ -106,11 +112,28 @@ def check(title: str, location: str, description: str, location_list: list[str] 
 
     m = _first(VISA_PATTERNS, text, NEGATED)
     if m:
-        return "visa", f'"{snippet(text, m.start(), m.end())}"'
+        quote = f'"{snippet(text, m.start(), m.end(), 40)}"'
+        # "We can sponsor visas to Germany; for any other country, you need the right to work": a visa, but
+        # only when the job is in that country.
+        only = re.match(r"\s*(?:work\s+)?(?:visas?\s+)?(?:to|in|for)\s+(?:the\s+)?([A-Z][a-z]+(?: [A-Z][a-z]+)?)"
+                        r"(?=[^.]{0,80}\b(?:only|other countr))", text[m.end():m.end() + 140])
+        if only and only.group(1).lower() not in location.lower():
+            return "restricted", f"Visa sponsorship only for {only.group(1)}, and this job is in \"{location}\": {quote}"
+        return "visa", quote
     reloc = _first(RELOCATION_PATTERNS, text, NEGATED)
 
     if re.search(rf"\b({HOME_COUNTRY}|{PK_CITIES})\b", head, flags=re.I):
         return "open", f'Location mentions Pakistan: "{location or title}"'
+
+    # The title names the countries: "Engineer (Japan, Singapore)", "Lead (Remote Europe)", "(Based in Singapore)".
+    for paren in re.findall(r"\(([^)]{2,80})\)", title):
+        if re.search(OTHER_PLACES, paren, re.I) and not re.search(r"worldwide|anywhere|global|asia|apac|emea", paren, re.I):
+            return "restricted", f'Title limits the role to "{paren}"'
+
+    # Hybrid / on-site in another country, even when the title says "APAC" or the location also says "remote".
+    if (re.search(r"\b(hybrid|on[- ]?site|onsite|in[- ]office)\b", location, re.I)
+            and not re.search(GULF, location, re.I) and _location_is_elsewhere(location)):
+        return "restricted", f'On-site / hybrid role: "{location}"'
 
     m = _first(OPEN_PATTERNS, head)
     if m:
@@ -139,9 +162,8 @@ def check(title: str, location: str, description: str, location_list: list[str] 
 
     # Only trust 'worldwide/anywhere' in the body when the header itself says remote (or says nothing).
     m = _first(OPEN_PATTERNS, body, ABOUT_COMPANY)
-    if m and (re.search(r"\bremote\b", head, re.I) or not location.strip()):
+    if m and (re.search(r"\bremote\b", head, re.I) or not location.strip()) and not _location_is_elsewhere(location):
         return "open", f'"{snippet(body, m.start(), m.end())}"'
-
 
     if _location_is_elsewhere(location):
         return "restricted", f'Location limited to "{location}"'

@@ -58,8 +58,10 @@ Next.js server
 - **Supplier khata**: a purchase adds `totalBill − paid`. Payments and returns reduce it. `balanceAfter` is kept on every entry.
 - **Customer khata**: an invoice's `remaining` adds to `Customer.balance`. Repayments are recorded in `CustomerPayment`.
   If a customer pays more than the bill, the extra settles their old balance first, and anything left over is shown as change.
-- **Next service** is set to the visit date + 2.5 months (configurable). Each day the server queues one WhatsApp reminder per due vehicle, 15 s apart. A vehicle gets one reminder per service cycle.
-- **WhatsApp**: messages go into `MessageQueue` inside the checkout transaction. They wait while offline and send once WhatsApp is connected, one at a time with a 15 s gap. A failed message is retried up to 3 times.
+- **Next service** is set to the visit date + 2.5 months (configurable). Each day the server queues one WhatsApp reminder per due vehicle (to both numbers when the customer has two), 15 s apart. A vehicle gets one reminder per service cycle.
+- **WhatsApp**: messages go into `MessageQueue` inside the checkout transaction. They wait while offline and send once WhatsApp is connected, one at a time with a 15 s gap. A failed message is retried up to 3 times. A customer with two numbers gets the bill on both, as two messages.
+- **WhatsApp package** (`src/lib/server/wa-package.ts`): a shop gets 1,000 sent messages, then sending stops and messages wait in the queue. Failed messages don't count.
+  The owner renews it from home with the Owner Panel (`npm run owner:panel`, created outside the repo). The panel signs a code for that Shop ID and opens WhatsApp. When the code reaches the shop's linked WhatsApp, the app resets the counter by itself and replies. The code can also be pasted on the WhatsApp page.
 - Prices, stock and totals are always recalculated on the server; the client's numbers are never trusted.
 
 ## Printer setup (Settings → Printing)

@@ -8,13 +8,14 @@ os.environ["AI_API_KEY"] = ""
 os.environ["SMTP_USER"] = "me@example.org"
 os.environ["SMTP_PASSWORD"] = "x"
 os.environ["AUTO_SEND_MINUTES"] = "0"
+os.environ["AUTO_COLLECT_HOUR"] = "-1"
 
 from datetime import datetime, timedelta, timezone  # noqa: E402
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import crypto, eligibility, scoring, skills  # noqa: E402
+from app import crypto, eligibility, scoring, skills, tasks  # noqa: E402
 from app.collectors import parse_hn_comment  # noqa: E402
 from app.db import Job, SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
@@ -351,3 +352,71 @@ def test_company_size_worldwide_is_not_work_from_anywhere():
     assert st == "unclear"
     st, _ = eligibility.check("Engineer", "Remote", "You can work from anywhere.")
     assert st == "open"
+
+
+def test_public_feed_shares_only_open_jobs_from_allowed_sources():
+    now = datetime.now(timezone.utc)
+    db = SessionLocal()
+    db.add_all([
+        Job(source="greenhouse", source_id="feed-1", title="Feed Open", company="A", url="https://a.example/1",
+            eligibility="open", eligibility_reason="Remote, worldwide", posted_at=now),
+        Job(source="greenhouse", source_id="feed-2", title="Feed Restricted", company="B", url="https://b.example/2",
+            eligibility="restricted", posted_at=now),
+        Job(source="remotive", source_id="feed-3", title="Feed Board", company="C", url="https://c.example/3",
+            eligibility="open", posted_at=now),
+        Job(source="lever", source_id="feed-4", title="Feed Old", company="D", url="https://d.example/4",
+            eligibility="open", posted_at=now - timedelta(days=90)),
+    ])
+    db.commit()
+    db.close()
+    with TestClient(app) as client:
+        r = client.get("/api/feed")  # no token needed
+        assert r.status_code == 200
+        titles = [j["title"] for j in r.json()["jobs"]]
+        assert "Feed Open" in titles
+        assert not {"Feed Restricted", "Feed Board", "Feed Old"} & set(titles)
+        job = next(j for j in r.json()["jobs"] if j["title"] == "Feed Open")
+        assert job["verdict"] == "open_to_pakistan" and job["apply_url"] == "https://a.example/1"
+        rss = client.get("/api/feed?format=rss")
+        assert rss.headers["content-type"].startswith("application/rss+xml")
+        assert "Feed Open at A" in rss.text and "Feed Restricted" not in rss.text
+
+
+@pytest.mark.parametrize("title,location,body,expected", [
+    ("Forward Deployed Engineer", "Massachusetts, United States",
+     "We can sponsor visas to Germany; for any other country, you need to have existing right to work.", "restricted"),
+    ("GTM Engineer", "Germany, Estonia, Netherlands",
+     "We can sponsor visas to Germany; for any other country, you need to have existing right to work.", "visa"),
+    ("Software Engineer, Observability (Japan, Singapore)", "Remote, APAC (remote)", "We hire globally.", "restricted"),
+    ("Senior Customer Engineer, APAC (Based in Singapore)", "Hybrid – Singapore", "", "restricted"),
+    ("Senior Customer Engineer, APAC", "Hybrid – Remote India", "", "restricted"),
+    ("Senior Support Engineer", "Remote, South Korea – Korea, Republic of",
+     "Our engineers work across the Americas, Europe and Asia, from anywhere.", "restricted"),
+    ("Software Engineer - Spark (APAC)", "Remote, APAC", "", "open"),
+    ("Product Security Engineer", "Remote, Global (remote)", "Fully remote. We hire globally from anywhere.", "open"),
+    ("Backend Engineer", "Fully remote", "Work from anywhere in the world.", "open"),
+    ("Technical Support Engineer", "Hybrid - Islamabad & Lahore, Pakistan", "", "open"),
+])
+def test_feed_regressions(title, location, body, expected):
+    assert eligibility.check(title, location, body)[0] == expected
+
+
+def test_visa_rules_need_a_visa():
+    assert eligibility.check("Head of Events", "Remote", "Decide where we sponsor, where we speak.")[0] != "visa"
+    assert eligibility.check("Founding Engineer", "Berlin | ONSITE | VISA + relocation", "")[0] == "visa"
+    assert eligibility.check("Engineer", "Berlin", "We can sponsor visas to Germany.")[0] == "visa"
+
+
+def test_prune_keeps_jobs_you_touched():
+    from datetime import timedelta
+    from app.db import Job, SessionLocal, utcnow
+    db = SessionLocal()
+    old = utcnow() - timedelta(days=400)
+    for i, st in enumerate(["new", "skipped", "saved", "applied"]):
+        db.add(Job(source="test-prune", source_id=str(i), url="u", title="t", company="c", status=st, posted_at=old))
+    db.add(Job(source="test-prune", source_id="fresh", url="u", title="t", company="c", status="new", posted_at=utcnow()))
+    db.commit()
+    assert tasks.prune_old(db) >= 2
+    left = sorted(j.source_id for j in db.query(Job).filter(Job.source == "test-prune"))
+    assert left == ["2", "3", "fresh"]
+    db.close()

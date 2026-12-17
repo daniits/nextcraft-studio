@@ -26,7 +26,7 @@ const NAV = [
   { href: "/history", label: "Vehicle History", icon: Car, tone: "text-cyan-300 bg-cyan-400/15" },
   { href: "/customers", label: "Customers", icon: Users, tone: "text-indigo-300 bg-indigo-400/15" },
   { section: "System" },
-  { href: "/whatsapp", label: "WhatsApp", icon: MessageCircle, tone: "text-emerald-300 bg-emerald-400/15" },
+  { href: "/whatsapp", label: "WhatsApp", icon: MessageCircle, badge: "wa", tone: "text-emerald-300 bg-emerald-400/15" },
   { href: "/settings", label: "Settings", icon: Settings, tone: "text-zinc-300 bg-zinc-400/15" },
 ] as const;
 
@@ -56,13 +56,15 @@ function Clock() {
 export function Sidebar() {
   const pathname = usePathname();
   const [low, setLow] = useState(0);
+  const [waLeft, setWaLeft] = useState<number | null>(null);
   const prevLow = useRef<number | null>(null);
 
   useEffect(() => {
     const check = async () => {
       try {
-        const r = await api<{ lowStockCount: number; lowStock: { name: string }[] }>("/api/alerts");
+        const r = await api<{ lowStockCount: number; lowStock: { name: string }[]; waRemaining: number }>("/api/alerts");
         setLow(r.lowStockCount);
+        setWaLeft(r.waRemaining);
         if (prevLow.current !== null && r.lowStockCount > prevLow.current) {
           const names = r.lowStock.slice(0, 3).map((p) => p.name).join(", ");
           toast.warning(`Low stock alert: ${r.lowStockCount} product(s)`, { description: names });
@@ -155,7 +157,12 @@ export function Sidebar() {
                     <item.icon className="h-[15px] w-[15px]" />
                   </span>
                   <span className="flex-1 truncate">{item.label}</span>
-                  {"badge" in item && low > 0 && (
+                  {"badge" in item && item.badge === "wa" && waLeft !== null && waLeft <= 100 && (
+                    <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold text-white shadow", waLeft ? "bg-amber-500" : "bg-destructive")} title="Package mein baqi messages">
+                      {waLeft ? `${waLeft} baqi` : "Khatam"}
+                    </span>
+                  )}
+                  {"badge" in item && item.badge === "low" && low > 0 && (
                     <span className="rounded-full bg-destructive px-2 py-0.5 text-[10px] font-bold text-white shadow" title="Kam stock">
                       {low}
                     </span>

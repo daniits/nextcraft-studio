@@ -1,7 +1,7 @@
 {
   "name": "basit-autos",
   "productName": "Basit Oil Store",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Offline-first POS, Inventory & CRM for Basit Oil Store (oil store, oil change & auto lube)",
   "author": "Basit Oil Store",
@@ -18,7 +18,8 @@
     "electron:dev": "concurrently -k -n next,electron \"npm:dev\" \"wait-on http://localhost:3000 && cross-env ELECTRON_DEV=1 electron .\"",
     "electron:build": "node scripts/make-release-db.cjs && next build && node scripts/prepare-standalone.cjs && electron-builder --win --x64",
     "postinstall": "prisma generate && node scripts/brand-dev-electron.cjs",
-    "brand:dev": "node scripts/brand-dev-electron.cjs"
+    "brand:dev": "node scripts/brand-dev-electron.cjs",
+    "owner:panel": "node scripts/make-owner-panel.cjs"
   },
   "build": {
     "appId": "com.basitautos.pos",

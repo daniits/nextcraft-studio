@@ -7,3 +7,5 @@ __pycache__/
 *.db
 .env
 .env.local
+# promo media stays on this machine
+promo/

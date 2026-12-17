@@ -3,12 +3,12 @@ import { prisma } from "./db";
 import { bool, getSettings, setSettings } from "./settings";
 import { renderTemplate, shopTitle } from "./templates";
 import { kickQueue } from "./whatsapp";
-import { addMonths, formatDate, toDateInput } from "@/lib/utils";
+import { addMonths, formatDate, phoneList, toDateInput } from "@/lib/utils";
 
 /**
  * Daily oil-change reminders. Finds vehicles whose nextServiceDate is due and that haven't
  * been reminded in this service cycle (lastReminderAt is reset to null on every new invoice),
- * and queues one WhatsApp message per vehicle, staggered by waDelaySeconds (default 15 s).
+ * and queues one WhatsApp message per vehicle to each number of the customer, staggered by waDelaySeconds (default 15 s).
  */
 export async function runReminders({ force = false } = {}) {
   const settings = await getSettings();
@@ -35,28 +35,24 @@ export async function runReminders({ force = false } = {}) {
   let i = 0;
   for (const v of due) {
     if (!v.customer?.phone) continue;
+    const body = renderTemplate(settings.reminderTemplate, {
+      name: v.customer.name,
+      vehicle: v.number,
+      model: v.model ?? "",
+      lastDate: formatDate(v.lastServiceDate),
+      lastKm: v.lastKm ?? "-",
+      nextKm: v.nextKm ?? "-",
+      nextDate: formatDate(v.nextServiceDate),
+      shop: shopTitle(settings),
+    });
+    const phones = phoneList(v.customer.phone, v.customer.phone2);
     await prisma.$transaction([
-      prisma.messageQueue.create({
-        data: {
-          phone: v.customer.phone,
-          type: "REMINDER",
-          vehicleId: v.id,
-          scheduledAt: new Date(now + i * gap),
-          body: renderTemplate(settings.reminderTemplate, {
-            name: v.customer.name,
-            vehicle: v.number,
-            model: v.model ?? "",
-            lastDate: formatDate(v.lastServiceDate),
-            lastKm: v.lastKm ?? "-",
-            nextKm: v.nextKm ?? "-",
-            nextDate: formatDate(v.nextServiceDate),
-            shop: shopTitle(settings),
-          }),
-        },
+      prisma.messageQueue.createMany({
+        data: phones.map((phone, n) => ({ phone, type: "REMINDER", vehicleId: v.id, scheduledAt: new Date(now + (i + n) * gap), body })),
       }),
       prisma.vehicle.update({ where: { id: v.id }, data: { lastReminderAt: new Date() } }),
     ]);
-    i++;
+    i += phones.length;
   }
   await setSettings({ lastReminderRun: today });
   if (i) kickQueue();
@@ -97,7 +93,7 @@ export async function switchRemindersTo30Days() {
 export async function upcomingReminders(take = 30) {
   return prisma.vehicle.findMany({
     where: { lastReminderAt: null, nextServiceDate: { not: null } },
-    include: { customer: { select: { id: true, name: true, phone: true } } },
+    include: { customer: { select: { id: true, name: true, phone: true, phone2: true } } },
     orderBy: { nextServiceDate: "asc" },
     take,
   });

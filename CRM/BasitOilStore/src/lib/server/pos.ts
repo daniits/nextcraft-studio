@@ -7,7 +7,7 @@ import { bool, getSettings } from "./settings";
 import { renderTemplate, shopTitle } from "./templates";
 import type { checkoutSchema } from "@/lib/schemas";
 import { costPerUnit, detectFilters, salePricePerUnit, unitLabel } from "@/lib/stock";
-import { addMonths, entryDate, formatDate, formatPlate, formatRs, phonesText, plateKey, round2, round3, splitPhones, toDateInput } from "@/lib/utils";
+import { addMonths, entryDate, formatDate, formatPlate, formatRs, phoneList, phonesText, plateKey, round2, round3, splitPhones, toDateInput } from "@/lib/utils";
 
 type CheckoutData = z.output<typeof checkoutSchema>;
 
@@ -20,7 +20,7 @@ async function nextInvoiceNo(tx: Tx) {
 }
 
 async function upsertCustomer(tx: Tx, input: CheckoutData) {
-  // "0300… - 0311…" → first number (WhatsApp) + second number
+  // "0300… - 0311…" → first number + second number (WhatsApp goes to both)
   const [phone, phone2] = splitPhones(input.phone);
   const name = input.customerName?.trim();
 
@@ -28,13 +28,15 @@ async function upsertCustomer(tx: Tx, input: CheckoutData) {
   if (!customer && phone) customer = await tx.customer.findUnique({ where: { phone } });
 
   if (customer) {
-    const data: { name?: string; phone?: string; phone2?: string } = {};
+    const data: { name?: string; phone?: string; phone2?: string | null } = {};
     if (name && name !== customer.name) data.name = name;
     if (phone && phone !== customer.phone) {
       const clash = await tx.customer.findUnique({ where: { phone } });
       if (!clash) data.phone = phone;
     }
     if (phone2 && phone2 !== customer.phone2 && phone2 !== (data.phone ?? customer.phone)) data.phone2 = phone2;
+    // picked customer: POS showed both numbers, so a missing second number was removed there
+    else if (input.customerId && phone && !phone2 && customer.phone2) data.phone2 = null;
     if (Object.keys(data).length) customer = await tx.customer.update({ where: { id: customer.id }, data });
     return customer;
   }
@@ -213,30 +215,26 @@ export async function checkout(input: CheckoutData) {
     }
 
     // ---- WhatsApp bill ------------------------------------------------------
-    const phone = customer?.phone ?? splitPhones(input.phone)[0];
-    let queued = false;
-    if (input.sendWhatsApp && phone && bool(settings.waEnabled) && bool(settings.waAutoBill)) {
-      await tx.messageQueue.create({
-        data: {
-          phone,
-          type: "BILL",
-          invoiceId: invoice.id,
-          vehicleId: vehicle?.id,
-          body: renderTemplate(settings.billTemplate, {
-            name: customer?.name ?? "Customer",
-            shop: shopTitle(settings),
-            invoiceNo: invoice.invoiceNo,
-            vehicle: vehicle?.number ?? "-",
-            total: formatRs(total),
-            paid: formatRs(paidOnInvoice),
-            remaining: formatRs(remaining),
-            dueDate: dueDate ? formatDate(dueDate) : "-",
-            nextKm: input.nextKm ?? "-",
-            nextDate: formatDate(nextServiceDate),
-          }),
-        },
+    // one message per number, so each is sent, retried and counted on its own
+    const phones = phoneList(customer?.phone, customer?.phone2);
+    let queued = 0;
+    if (input.sendWhatsApp && phones.length && bool(settings.waEnabled) && bool(settings.waAutoBill)) {
+      const body = renderTemplate(settings.billTemplate, {
+        name: customer?.name ?? "Customer",
+        shop: shopTitle(settings),
+        invoiceNo: invoice.invoiceNo,
+        vehicle: vehicle?.number ?? "-",
+        total: formatRs(total),
+        paid: formatRs(paidOnInvoice),
+        remaining: formatRs(remaining),
+        dueDate: dueDate ? formatDate(dueDate) : "-",
+        nextKm: input.nextKm ?? "-",
+        nextDate: formatDate(nextServiceDate),
       });
-      queued = true;
+      await tx.messageQueue.createMany({
+        data: phones.map((phone) => ({ phone, type: "BILL", invoiceId: invoice.id, vehicleId: vehicle?.id, body })),
+      });
+      queued = phones.length;
     }
 
     return { invoiceId: invoice.id, invoiceNo: invoice.invoiceNo, total, remaining, previousBalancePaid, change: round2(tendered - paidOnInvoice - previousBalancePaid), whatsappQueued: queued };
