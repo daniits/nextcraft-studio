@@ -26,7 +26,7 @@ model Customer {
   name      String
   /// WhatsApp format: 923001234567 (digits only)
   phone     String?  @unique
-  /// Second mobile number (written as "0300… - 0311…" at POS). WhatsApp goes to `phone`.
+  /// Second mobile number (written as "0300… - 0311…" at POS). WhatsApp goes to both.
   phone2    String?
   address   String?
   /// Outstanding udhaar (customer owes the shop). Kept in sync by invoices & payments.

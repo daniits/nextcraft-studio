@@ -36,7 +36,7 @@ const CLEAR = [
     ...CLEAR.map((t) => db.$executeRawUnsafe(`DELETE FROM "${t}"`)),
     db.$executeRawUnsafe(`DELETE FROM sqlite_sequence WHERE name IN (${CLEAR.map((t) => `'${t}'`).join(",")})`),
     db.$executeRawUnsafe(`UPDATE "Supplier" SET "balance" = 0`),
-    db.$executeRawUnsafe(`DELETE FROM "Setting" WHERE "key" IN ('lastReminderRun', 'lastAutoBackupDay', 'lastBackupAt', 'lastBackupInfo', 'backupCloudDir')`),
+    db.$executeRawUnsafe(`DELETE FROM "Setting" WHERE "key" IN ('lastReminderRun', 'lastAutoBackupDay', 'lastBackupAt', 'lastBackupInfo', 'backupCloudDir', 'waPackage')`),
   ]);
   const counts = {};
   for (const m of ["product", "stockMovement", "setting", "worker", "expense", "invoice", "customer", "supplier"]) counts[m] = await db[m].count();

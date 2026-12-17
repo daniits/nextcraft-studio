@@ -1,4 +1,8 @@
-"""Records script-hi-voice.txt with Microsoft's online Hindi voice (edge-tts) into voice-tts-hi/lineNN.wav."""
+"""Records a Hindi script with Microsoft's online Hindi voice (edge-tts), one WAV per paragraph.
+
+    python make_voice_hi.py [voice] [rate] [script file] [output folder]
+    python make_voice_hi.py hi-IN-MadhurNeural +15% script-hi-voice.txt voice-tts-hi
+"""
 import asyncio
 import subprocess
 import sys
@@ -10,9 +14,10 @@ import imageio_ffmpeg
 HERE = Path(__file__).resolve().parent
 VOICE = sys.argv[1] if len(sys.argv) > 1 else "hi-IN-MadhurNeural"
 RATE = sys.argv[2] if len(sys.argv) > 2 else "+0%"
-OUT = HERE / "voice-tts-hi"
+SRC = HERE / (sys.argv[3] if len(sys.argv) > 3 else "script-hi-voice.txt")
+OUT = HERE / (sys.argv[4] if len(sys.argv) > 4 else "voice-tts-hi")
 OUT.mkdir(exist_ok=True)
-lines = [l.strip() for l in (HERE / "script-hi-voice.txt").read_text(encoding="utf-8").split("\n\n") if l.strip()]
+lines = [l.strip() for l in SRC.read_text(encoding="utf-8").split("\n\n") if l.strip()]
 ff = imageio_ffmpeg.get_ffmpeg_exe()
 
 

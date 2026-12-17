@@ -8,6 +8,7 @@ import { bool, getSettings } from "./settings";
 import { getInvoice } from "./pos";
 import { buildInvoicePdf } from "@/lib/pdf";
 import { shopLogo } from "@/lib/server/logo";
+import { countSent, readCode, RenewError, renewPackage, waPackage } from "./wa-package";
 
 /**
  * WhatsApp via Baileys + persistent MessageQueue.
@@ -16,6 +17,7 @@ import { shopLogo } from "@/lib/server/logo";
  *   is lost when the internet or WhatsApp is down. The worker sends them once connected.
  * - One message at a time with a configurable gap (default 15 s) to avoid bans.
  * - Failed sends retry up to MAX_ATTEMPTS with back-off, then become FAILED (retry from Settings).
+ * - Sending stops when the paid message package is used up (wa-package.ts) and goes on after a renewal.
  */
 
 type Status = "DISCONNECTED" | "CONNECTING" | "QR" | "CONNECTED" | "LOGGED_OUT";
@@ -101,6 +103,25 @@ async function createSocket() {
   });
 
   sock.ev.on("creds.update", saveCreds);
+  // Only looks for the owner's signed renewal code; every other incoming message is ignored and not kept.
+  sock.ev.on("messages.upsert", async ({ messages }) => {
+    for (const m of messages) {
+      const content = baileys.normalizeMessageContent(m.message);
+      const text = content?.conversation ?? content?.extendedTextMessage?.text;
+      if (!text || !readCode(text)) continue;
+      try {
+        const pkg = await renewPackage(text);
+        waLog(`package renewed (WhatsApp code): ${pkg.limit} messages`);
+        kickQueue();
+        if (m.key.remoteJid) {
+          await withTimeout(sock.sendMessage(m.key.remoteJid, { text: `✅ Package renew ho gaya: ${pkg.limit} messages (Shop ID ${pkg.shopId})` }), SEND_TIMEOUT_MS, "Renew ka jawab");
+        }
+      } catch (e) {
+        waLog(`renewal code from WhatsApp: ${(e as Error).message}`);
+        if (!(e instanceof RenewError)) console.error("[wa] renewal", e);
+      }
+    }
+  });
   sock.ev.on("connection.update", async (u) => {
     if (u.connection) waLog(`connection: ${u.connection}${u.lastDisconnect?.error ? ` (${u.lastDisconnect.error.message})` : ""}`);
     if (u.qr) {
@@ -247,6 +268,7 @@ async function processQueue() {
     const gapMs = Math.max(5, Number(settings.waDelaySeconds) || 15) * 1000;
 
     while (S.status === "CONNECTED" && S.sock) {
+      if ((await waPackage()).remaining <= 0) break; // package used up: messages wait for the renewal
       const msg = await prisma.messageQueue.findFirst({
         where: { status: "PENDING", scheduledAt: { lte: new Date() } },
         orderBy: [{ scheduledAt: "asc" }, { id: "asc" }],
@@ -260,8 +282,11 @@ async function processQueue() {
       await prisma.messageQueue.update({ where: { id: msg.id }, data: { status: "SENDING", attempts: { increment: 1 } } });
       try {
         await sendOne(S.sock, msg);
-        await prisma.messageQueue.update({ where: { id: msg.id }, data: { status: "SENT", sentAt: new Date(), lastError: null } });
-        waLog(`sent #${msg.id} ${msg.type} to ${msg.phone}`);
+        const pkg = await countSent([
+          prisma.messageQueue.update({ where: { id: msg.id }, data: { status: "SENT", sentAt: new Date(), lastError: null } }),
+        ]);
+        waLog(`sent #${msg.id} ${msg.type} to ${msg.phone} (${pkg.used}/${pkg.limit})`);
+        if (pkg.remaining <= 0) waLog(`package used up (${pkg.limit} messages): sending stopped until it is renewed`);
       } catch (e) {
         const err = e as Error & { permanent?: boolean };
         const timedOut = e instanceof TimeoutError;

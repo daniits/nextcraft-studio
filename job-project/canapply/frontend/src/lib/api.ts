@@ -99,6 +99,8 @@ export type Facets = {
   eligibility: Record<string, number>;
   status: Record<string, number>;
   market: Record<string, number>;
+  /** jobs posted within N days, keyed "1", "3", "5", "14"; "0" is any time */
+  days?: Record<string, number>;
 };
 
 export type CvAnalysis = { skills: string[]; roles: string[]; all_roles: string[]; source: "ai" | "keywords" };

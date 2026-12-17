@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     # The API checks for approved emails that are due every N minutes by itself (0 turns this off).
     # GitHub Actions also calls /api/tasks/send, which wakes a sleeping free Render instance.
     auto_send_minutes: int = 5
+    # Collect new jobs by itself once a day, at this hour Pakistan time (-1 turns it off). If the API was off
+    # at that hour, it collects as soon as it starts. GitHub Actions does the same for a sleeping free server.
+    auto_collect_hour: int = 8
     # Key for encrypting the email password saved from the dashboard. Defaults to one derived from ADMIN_TOKEN,
     # so changing ADMIN_TOKEN means typing the email password again.
     secret_key: str = ""
@@ -38,6 +41,11 @@ class Settings(BaseSettings):
     extra_boards: str = ""
 
     max_job_age_days: int = 21
+
+    # Public job feed (/api/feed): which sources it may share. Company career boards are public postings;
+    # job boards have their own terms, so add them only after checking (e.g. "greenhouse,lever,ashby,remotive").
+    feed_sources: str = "greenhouse,lever,ashby"
+    feed_limit: int = 300
 
     @property
     def sqlalchemy_url(self) -> str:

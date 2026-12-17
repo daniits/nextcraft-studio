@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { handle, ok, parseBody } from "@/lib/server/api";
+import { waPackage } from "@/lib/server/wa-package";
 import { connectWhatsApp, logoutWhatsApp, whatsappStatus } from "@/lib/server/whatsapp";
 
-/** Connection status + QR code (data URL) for the Settings page. */
-export const GET = handle(async () => ok(whatsappStatus()));
+/** Connection status + QR code (data URL) + message package counter for the WhatsApp page. */
+export const GET = handle(async () => ok({ ...whatsappStatus(), package: await waPackage() }));
 
 /** { action: "connect" | "logout" } */
 export const POST = handle(async (req: Request) => {

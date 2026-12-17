@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -38,12 +38,46 @@ async def _auto_send_loop(minutes: int) -> None:
             log.exception("auto-send failed")
 
 
+PK_TIME = timezone(timedelta(hours=5))
+
+
+def _collect_if_due(hour: int) -> bool:
+    """Collect once a day after `hour` (Pakistan time), unless a collect already ran since then."""
+    now = datetime.now(PK_TIME)
+    if now.hour < hour:
+        return False
+    slot = now.replace(hour=hour, minute=0, second=0, microsecond=0)
+    db = SessionLocal()
+    try:
+        last = db.scalar(select(func.max(RunLog.started_at)).where(RunLog.kind == "collect"))
+        if last is not None and (last if last.tzinfo else last.replace(tzinfo=timezone.utc)) >= slot:
+            return False
+        tasks.collect_all(db)
+        return True
+    finally:
+        db.close()
+
+
+async def _auto_collect_loop(hour: int) -> None:
+    """Fresh jobs every morning without pressing "Collect new jobs"."""
+    while True:
+        try:
+            await run_in_threadpool(_collect_if_due, hour)
+        except Exception:  # noqa: BLE001 - keep the loop alive
+            log.exception("auto-collect failed")
+        await asyncio.sleep(600)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
-    loop = asyncio.create_task(_auto_send_loop(settings.auto_send_minutes)) if settings.auto_send_minutes > 0 else None
+    loops = []
+    if settings.auto_send_minutes > 0:
+        loops.append(asyncio.create_task(_auto_send_loop(settings.auto_send_minutes)))
+    if settings.auto_collect_hour >= 0:
+        loops.append(asyncio.create_task(_auto_collect_loop(settings.auto_collect_hour)))
     yield
-    if loop:
+    for loop in loops:
         loop.cancel()
 
 
@@ -173,6 +207,58 @@ def health() -> dict:
     return {"ok": True}
 
 
+def _feed_rows(db: Session, limit: int) -> list[Job]:
+    sources = [x.strip() for x in settings.feed_sources.split(",") if x.strip()]
+    since = utcnow() - timedelta(days=settings.max_job_age_days)
+    stmt = (select(Job)
+            .where(Job.eligibility.in_(["open", "visa"]))
+            .where(or_(Job.posted_at >= since, (Job.posted_at.is_(None)) & (Job.collected_at >= since))))
+    if "all" not in sources:
+        stmt = stmt.where(Job.source.in_(sources))
+    return db.scalars(stmt.order_by(Job.posted_at.desc().nulls_last()).limit(limit)).all()
+
+
+def _feed_item(j: Job) -> dict:
+    return {
+        "id": j.id,
+        "title": j.title,
+        "company": j.company,
+        "location": j.location_text,
+        "remote": j.remote,
+        "verdict": "open_to_pakistan" if j.eligibility == "open" else "visa_sponsorship",
+        "reason": j.eligibility_reason,
+        "apply_url": j.apply_url or j.url,
+        "posted_at": j.posted_at.isoformat() if j.posted_at else None,
+        "source": j.source,
+    }
+
+
+@app.get("/api/feed")
+def job_feed(db: Session = Depends(get_db), format: Literal["json", "rss"] = "json",
+             limit: int = Query(200, ge=1, le=1000), pretty: bool = False) -> Response:
+    """Public feed of recent jobs that a candidate in Pakistan can apply to (or that sponsor a visa)."""
+    from xml.sax.saxutils import escape
+
+    rows = _feed_rows(db, min(limit, settings.feed_limit))
+    headers = {"Cache-Control": "public, max-age=3600", "Access-Control-Allow-Origin": "*"}
+    if format == "rss":
+        items = "".join(
+            f"<item><title>{escape(f'{j.title} at {j.company}')}</title><link>{escape(j.apply_url or j.url)}</link>"
+            f"<guid isPermaLink=\"false\">canapply-{j.id}</guid>"
+            f"<description>{escape(f'{j.location_text} | ' + ('Open to Pakistan' if j.eligibility == 'open' else 'Visa sponsorship') + f' | {j.eligibility_reason}')}</description>"
+            + (f"<pubDate>{j.posted_at.strftime('%a, %d %b %Y %H:%M:%S +0000')}</pubDate>" if j.posted_at else "")
+            + "</item>"
+            for j in rows)
+        xml = ('<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>CanApply: jobs open to Pakistan</title>'
+               f"<link>{escape(settings.frontend_origin.split(',')[0].strip())}</link><description>Jobs a candidate in Pakistan can actually apply to, checked daily.</description>"
+               f"{items}</channel></rss>")
+        return Response(xml, media_type="application/rss+xml", headers=headers)
+    import json
+    body = {"generated_at": utcnow().isoformat(), "count": len(rows), "jobs": [_feed_item(j) for j in rows]}
+    return Response(json.dumps(body, ensure_ascii=False, indent=2 if pretty else None),
+                    media_type="application/json", headers=headers)
+
+
 MARKETS = ["REMOTE", "PK", "AE", "SA", "QA", "KW", "UK", "US"]
 
 
@@ -184,6 +270,9 @@ class JobFilters(BaseModel):
     q: str | None = None
     days: int = 0            # only jobs posted in the last N days (0 = any)
     has_email: bool = False  # only posts that give a contact email
+
+
+POSTED_DAYS = (1, 3, 5, 14)  # the "Posted" choices on the Jobs page
 
 
 def _filtered(f: JobFilters, skip: str = ""):
@@ -198,7 +287,7 @@ def _filtered(f: JobFilters, skip: str = ""):
     if f.q:
         like = f"%{f.q}%"
         stmt = stmt.where(or_(Job.title.ilike(like), Job.company.ilike(like), Job.description.ilike(like)))
-    if f.days > 0:
+    if skip != "days" and f.days > 0:
         since = utcnow() - timedelta(days=f.days)
         stmt = stmt.where(or_(Job.posted_at >= since, (Job.posted_at.is_(None)) & (Job.collected_at >= since)))
     if f.has_email:
@@ -236,7 +325,13 @@ def job_facets(f: JobFilters = Depends(), db: Session = Depends(get_db)) -> dict
     market = {"all": _count(db, base)}
     for m in MARKETS:
         market[m] = _count(db, base.where(Job.markets.like(f"%{m}%")))
-    return {"eligibility": grouped("eligibility", "eligibility"), "status": grouped("status", "status"), "market": market}
+    base = _filtered(f, "days")
+    days = {"0": _count(db, base)}
+    for d in POSTED_DAYS:
+        since = utcnow() - timedelta(days=d)
+        days[str(d)] = _count(db, base.where(or_(Job.posted_at >= since, (Job.posted_at.is_(None)) & (Job.collected_at >= since))))
+    return {"eligibility": grouped("eligibility", "eligibility"), "status": grouped("status", "status"), "market": market,
+            "days": days}
 
 
 @app.get("/api/jobs/{job_id}", response_model=JobDetail, dependencies=[Depends(require_admin)])

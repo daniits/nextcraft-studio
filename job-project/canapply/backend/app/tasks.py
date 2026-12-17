@@ -2,7 +2,7 @@ import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from . import ai, eligibility, mailer, scoring
@@ -99,10 +99,26 @@ def collect_all(db: Session, only: list[str] | None = None) -> dict:
                 db.rollback()
                 st["error"] = f"{type(e).__name__}: {e}"[:300]
             stats[name] = st
+    prune_old(db)
+    # Re-check every job, not only the new ones, so improved rules and profile changes reach old jobs too.
+    rescore_all(db)
     run.finished_at = utcnow()
     run.summary = json.dumps(stats)
     db.commit()
     return stats
+
+
+def prune_old(db: Session) -> int:
+    """Forget jobs you never touched once their post is older than MAX_JOB_AGE_DAYS (they are not collected
+    again, because collection skips posts that old). Saved, drafted and applied jobs are always kept."""
+    cutoff = utcnow() - timedelta(days=get_settings().max_job_age_days)
+    with_draft = select(Draft.job_id).where(Draft.job_id.is_not(None))
+    ids = db.scalars(select(Job.id).where(Job.status.in_(["new", "skipped"]), Job.posted_at.is_not(None),
+                                          Job.posted_at < cutoff, Job.id.not_in(with_draft))).all()
+    for i in range(0, len(ids), 500):
+        db.execute(delete(Job).where(Job.id.in_(ids[i:i + 500])))
+    db.commit()
+    return len(ids)
 
 
 def rescore_all(db: Session) -> int:

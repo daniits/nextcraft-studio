@@ -33,6 +33,12 @@ npm run dev                                              # http://localhost:3000
 ```
 Click **Collect new jobs now** on the Jobs page for the first batch.
 
+## Public job feed
+
+`GET /api/feed` (no login) lists recent jobs that a candidate in Pakistan can apply to, or that sponsor a visa,
+with the line each verdict is based on. `?format=rss` gives RSS. It only shares jobs from company career boards
+(Greenhouse, Lever, Ashby) by default; set `FEED_SOURCES` to add job boards after checking their terms.
+
 ## Deploy (about 30 minutes, all free tiers)
 
 ### 1. GitHub

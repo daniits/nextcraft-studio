@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ur-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Owner Panel: WhatsApp package renew</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f1f5f9; color: #0f172a; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { margin: 0; font-size: 24px; }
+  .muted { color: #64748b; font-size: 13px; }
+  .card { margin-top: 16px; padding: 18px; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  .grow { flex: 1 1 170px; min-width: 0; }
+  label { display: block; font-size: 12px; font-weight: 600; color: #475569; }
+  input { width: 100%; margin-top: 4px; padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 9px; font: inherit; }
+  button { padding: 10px 15px; border: 1px solid #cbd5e1; border-radius: 9px; background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { background: #f8fafc; }
+  button.main { border-color: #128c7e; background: #128c7e; color: #fff; }
+  button.main:hover { background: #0f7a6e; }
+  button.del { border: 0; color: #b91c1c; font-weight: 500; }
+  :focus-visible { outline: 2px solid #128c7e; outline-offset: 2px; }
+  .name { font-size: 18px; font-weight: 700; }
+  .id { font-family: Consolas, monospace; }
+  #note { min-height: 22px; margin-top: 14px; font-weight: 600; }
+  #note.bad { color: #b91c1c; } #note.good { color: #0f766e; }
+  .warn { margin-top: 26px; padding: 12px 14px; border-radius: 10px; background: #fef3c7; color: #78350f; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>WhatsApp package renew</h1>
+  <div class="muted">Renew dabayein, WhatsApp khulega, phir Send. Dukaan ka counter khud 0 ho jayega aur aapko jawab aayega.</div>
+  <div id="note" role="status"></div>
+  <div id="shops"></div>
+
+  <form id="add" class="card">
+    <div class="name">Dukaan add karein</div>
+    <div class="row" style="margin-top:10px">
+      <label class="grow">Naam <input name="name" required maxlength="60" placeholder="Basit Oil Store"></label>
+      <label class="grow">Dukaan ka WhatsApp (jo app mein juda hai) <input name="phone" required inputmode="tel" placeholder="0300-1234567"></label>
+      <label class="grow">Shop ID (app ke WhatsApp page par) <input name="shopId" required placeholder="ABCD2345" class="id"></label>
+      <button class="main">Add</button>
+    </div>
+  </form>
+
+  <div class="warn"><b>Yeh file kisi ko na dein.</b> Is mein aapki chaabi hai: jis ke paas yeh file hai woh free renew kar sakta hai. Poore folder ki ek copy USB mein rakh lein.</div>
+</main>
+<script>
+const PRIVATE_KEY = "__PRIVATE_KEY__";
+const $ = (id) => document.getElementById(id);
+const STORE = "basit-owner-shops";
+let shops = JSON.parse(localStorage.getItem(STORE) || "[]");
+const store = () => localStorage.setItem(STORE, JSON.stringify(shops));
+
+function note(text, bad) { $("note").textContent = text; $("note").className = bad ? "bad" : "good"; }
+
+function phoneOf(v) {
+  let d = v.replace(/\D/g, "");
+  if (d.startsWith("00")) d = d.slice(2);
+  if (d.startsWith("0") && d.length === 11) d = "92" + d.slice(1);
+  else if (d.startsWith("3") && d.length === 10) d = "92" + d;
+  return d;
+}
+
+async function makeCode(shopId, limit) {
+  if (!window.crypto || !crypto.subtle) throw new Error("Is browser mein nahi chalega. Computer par Chrome ya Edge mein kholein.");
+  const raw = Uint8Array.from(atob(PRIVATE_KEY), (c) => c.charCodeAt(0));
+  const alg = { name: "ECDSA", namedCurve: "P-256" };
+  const key = await crypto.subtle.importKey("pkcs8", raw, alg, false, ["sign"]);
+  const text = `BOS1-${shopId}-${limit}-${Math.floor(Date.now() / 1000)}`;
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(text));
+  return `${text}-${[...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+}
+
+function el(tag, props, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
+
+function render() {
+  $("shops").replaceChildren(...shops.map((s, i) => {
+    const limit = el("input", { type: "number", min: 1, max: 999999, value: 1000 });
+    const run = (then) => async () => {
+      const n = Number(limit.value);
+      if (!Number.isInteger(n) || n < 1 || n > 999999) return note("Messages ki ginti sahi likhein", true);
+      try {
+        await then(await makeCode(s.shopId, n), n);
+        s.last = new Date().toISOString();
+        store();
+        render();
+      } catch (e) { note(e.message, true); }
+    };
+    return el("div", { className: "card" },
+      el("div", { className: "row" },
+        el("div", { className: "grow" },
+          el("div", { className: "name", textContent: s.name }),
+          el("div", { className: "muted" }, `+${s.phone} · Shop ID `, el("span", { className: "id", textContent: s.shopId })),
+          el("div", { className: "muted", textContent: s.last ? `Aakhri code: ${new Date(s.last).toLocaleString("en-PK")}` : "Abhi tak renew nahi kiya" })),
+        el("button", { className: "del", textContent: "Hatayein", onclick: () => { if (confirm(`${s.name} ko list se hatayein?`)) { shops.splice(i, 1); store(); render(); } } })),
+      el("div", { className: "row", style: "margin-top:12px" },
+        el("label", { style: "width:120px" }, "Messages", limit),
+        el("button", { className: "main", textContent: "Renew karein (WhatsApp)", onclick: run((code) => {
+          window.open(`https://wa.me/${s.phone}?text=${encodeURIComponent(code)}`, "_blank");
+          note(`${s.name}: WhatsApp mein Send dabayein`);
+        }) }),
+        el("button", { textContent: "Sirf code copy", onclick: run(async (code) => {
+          await navigator.clipboard.writeText(code);
+          note(`${s.name}: code copy ho gaya`);
+        }) })));
+  }));
+}
+
+$("add").onsubmit = (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const phone = phoneOf(f.get("phone"));
+  const shopId = f.get("shopId").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (phone.length < 11 || phone.length > 15) return note("WhatsApp number sahi likhein", true);
+  if (shopId.length !== 8) return note("Shop ID 8 huroof ki hoti hai", true);
+  if (shops.some((s) => s.shopId === shopId)) return note("Yeh dukaan pehle se list mein hai", true);
+  shops.push({ name: f.get("name").trim(), phone, shopId, last: null });
+  store();
+  render();
+  e.target.reset();
+  note("Dukaan add ho gayi");
+};
+render();
+</script>
+</body>
+</html>

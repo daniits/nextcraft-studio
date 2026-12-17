@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { prisma } from "@/lib/server/db";
-import { handle, ok, parseBody, searchParam } from "@/lib/server/api";
+import { ApiError, handle, ok, parseBody, searchParam } from "@/lib/server/api";
 import { kickQueue } from "@/lib/server/whatsapp";
 import { runReminders } from "@/lib/server/reminders";
-import { normalizePhone } from "@/lib/utils";
+import { phoneList, splitPhones } from "@/lib/utils";
 
 export const GET = handle(async (req: Request) => {
   const status = searchParam(req, "status");
@@ -18,7 +18,7 @@ export const GET = handle(async (req: Request) => {
 
 /**
  * { action: "retry", id } | { action: "retryFailed" } | { action: "delete", id }
- * | { action: "runReminders" } | { action: "send", phone, body }
+ * | { action: "runReminders" } | { action: "send", phone, body }  (phone: one number or "first - second")
  */
 export const POST = handle(async (req: Request) => {
   const body = await parseBody(
@@ -43,9 +43,12 @@ export const POST = handle(async (req: Request) => {
       return ok({ ok: true });
     case "runReminders":
       return ok(await runReminders({ force: true }));
-    case "send":
-      await prisma.messageQueue.create({ data: { phone: normalizePhone(body.phone)!, type: "CUSTOM", body: body.body } });
+    case "send": {
+      const phones = phoneList(...splitPhones(body.phone));
+      if (!phones.length) throw new ApiError(400, "Mobile number sahi likhein");
+      await prisma.messageQueue.createMany({ data: phones.map((phone) => ({ phone, type: "CUSTOM", body: body.body })) });
       break;
+    }
   }
   kickQueue();
   return ok({ ok: true });

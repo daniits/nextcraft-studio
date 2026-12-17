@@ -8,7 +8,8 @@ import { IconCheck, IconExternal, IconMail, IconRefresh, IconSparkles, IconStar,
 import JobFilterPanel, { activeCount, DEFAULTS, type Filters } from "@/components/JobFilters";
 import { api, splitList, timeAgo, type Draft, type Facets, type Job, type Profile } from "@/lib/api";
 
-const STORE = "canapply-job-filters";
+// v2: "Posted" now starts at 5 days, so older saved filters are not reused
+const STORE = "canapply-job-filters-v2";
 
 export default function JobsPage() {
   const router = useRouter();

@@ -79,6 +79,11 @@ export function splitPhones(input: string | null | undefined): [string | null, s
   return [a ?? null, b && b !== a ? b : null];
 }
 
+/** Numbers a WhatsApp message goes to: the first and, when there is one, the second (never the same number twice). */
+export function phoneList(phone?: string | null, phone2?: string | null): string[] {
+  return [...new Set([phone, phone2].filter((n): n is string => !!n))];
+}
+
 /** "923001234567 - 923117654321" for display (second number only when present). */
 export function phonesText(phone?: string | null, phone2?: string | null): string {
   return [phone, phone2].filter(Boolean).join(" - ");
