@@ -44,6 +44,9 @@ RELOCATION_PATTERNS = [
 NEGATED = r"\b(not|no|without|ineligible|unable to|cannot|can't|don't|do not|does not)\b[^.;\n]{0,30}$"
 # "used by 24,000 businesses worldwide" describes the company, not where you may work from.
 ABOUT_COMPANY = r"\b(businesses|customers|users|companies|clients|teams|offices|countries|people|brands|employees|members|merchants|developers)\s*$"
+# "our worldwide customers", "global brands": the same, with the noun after the word.
+ABOUT_COMPANY_AFTER = (r"^[\s-]*(\w+\s+)?(businesses|customers|users|companies|clients|teams|offices|countries|people|brands|"
+                       r"employees|members|merchants|developers|audience|community|footprint|presence|leader|scale|brand)\b")
 OTHER_PLACES = (
     r"\b(us|u\.s\.?|usa|united states|americas?|north america|latam|latin america|canada|uk|u\.k\.|united kingdom|england|"
     r"london|europe|eu|germany|france|spain|portugal|netherlands|ireland|poland|romania|brazil|mexico|argentina|colombia|"
@@ -67,11 +70,14 @@ OPEN_PATTERNS = [
 ]
 
 
-def _first(patterns: list[str], text: str, skip_before: str | None = None):
-    """First match of any pattern; with skip_before, ignore a match whose preceding words match it."""
+def _first(patterns: list[str], text: str, skip_before: str | None = None, skip_after: str | None = None):
+    """First match of any pattern; skip a match whose preceding words match skip_before, or whose
+    following words match skip_after."""
     for p in patterns:
         for m in re.finditer(p, text, flags=re.I):
             if skip_before and re.search(skip_before, text[max(0, m.start() - 60):m.start()], flags=re.I):
+                continue
+            if skip_after and re.search(skip_after, text[m.end():m.end() + 40], flags=re.I):
                 continue
             return m
     return None
@@ -135,6 +141,17 @@ def check(title: str, location: str, description: str, location_list: list[str] 
             and not re.search(GULF, location, re.I) and _location_is_elsewhere(location)):
         return "restricted", f'On-site / hybrid role: "{location}"'
 
+    # The location names other countries next to a region: "Germany (Remote) · EMEA", "Hong Kong; Singapore;
+    # Sydney · APAC", or "Singapore" under an "(Asia-Pacific)" title. The region does not make Pakistan eligible.
+    # Relocation offers are left to the relocation rule below. An Asia region listed as one of the places
+    # ("APAC - Remote; Kuala Lumpur", "Europe, Asia-Pacific, the U.S.") still includes Pakistan; a region tag
+    # appended after the cities ("Hong Kong; Singapore · APAC") does not.
+    places = re.sub(r"\s*[·�]\s*(apac|emea|amer|americas|asia[- ]pacific)\s*$", "", location, flags=re.I)
+    if (not reloc and re.search(OTHER_PLACES, location, re.I)
+            and not re.search(r"worldwide|anywhere|global", location, re.I)
+            and not re.search(r"\b(asia|apac|asia[- ]pacific)\b", places, re.I)):
+        return "restricted", f'Location limited to "{location}"'
+
     m = _first(OPEN_PATTERNS, head)
     if m:
         # Many boards label big-company roles "Anywhere" while the text is clearly for US/Canada employees.
@@ -161,7 +178,7 @@ def check(title: str, location: str, description: str, location_list: list[str] 
         return "restricted", f'Location limited to "{location}"'
 
     # Only trust 'worldwide/anywhere' in the body when the header itself says remote (or says nothing).
-    m = _first(OPEN_PATTERNS, body, ABOUT_COMPANY)
+    m = _first(OPEN_PATTERNS, body, ABOUT_COMPANY, ABOUT_COMPANY_AFTER)
     if m and (re.search(r"\bremote\b", head, re.I) or not location.strip()) and not _location_is_elsewhere(location):
         return "open", f'"{snippet(body, m.start(), m.end())}"'
 

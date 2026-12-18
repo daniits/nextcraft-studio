@@ -396,6 +396,16 @@ def test_public_feed_shares_only_open_jobs_from_allowed_sources():
     ("Product Security Engineer", "Remote, Global (remote)", "Fully remote. We hire globally from anywhere.", "open"),
     ("Backend Engineer", "Fully remote", "Work from anywhere in the world.", "open"),
     ("Technical Support Engineer", "Hybrid - Islamabad & Lahore, Pakistan", "", "open"),
+    # Live feed, 18 Dec: a country next to a region, and "worldwide customers".
+    ("Senior Observability Architect | Germany | Remote", "Germany (Remote) · EMEA",
+     "Skills to collaborate with our remote-first internal teams and with our worldwide customers.", "restricted"),
+    ("Senior Solutions Architect", "Hong Kong; Singapore; Sydney · APAC", "", "restricted"),
+    ("Specialist Solutions Architect, Fraud & Risk (Asia-Pacific)", "Singapore · Singapore Locations", "", "restricted"),
+    ("Frontend Engineer", "Remote", "We serve our worldwide customers from a remote-first team.", "unclear"),
+    ("Web Developer", "Home based - Worldwide", "", "open"),
+    ("Principal Security Engineer", "APAC - Remote; Kuala Lumpur, Malaysia", "", "open"),
+    ("Senior Vue Developer", "Europe, Latin America & the Caribbean, Asia-Pacific, the U.S., Canada", "", "open"),
+    ("Software Engineer - Digital Workplace", "Home based - EMEA · Home Based - Americas", "", "restricted"),
 ])
 def test_feed_regressions(title, location, body, expected):
     assert eligibility.check(title, location, body)[0] == expected
