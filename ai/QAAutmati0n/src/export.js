@@ -1,7 +1,8 @@
-// Turns a report into shareable files: annotated screenshots (PNG), a self-contained HTML report and a PDF.
+// Turns a report into shareable files: annotated screenshots (PNG), a self-contained HTML report, a PDF and an Excel workbook.
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
+const { writeWorkbook } = require('./excel');
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SEV_COLOR = { high: '#e5383b', medium: '#e08a0b', low: '#3b7cf0' };
@@ -178,6 +179,12 @@ async function exportReport(report, outDir, log) {
     log(`Could not create the PDF or annotated screenshots: ${err.message}`, 'warn');
   } finally {
     await browser.close();
+  }
+  try {
+    await writeWorkbook(report, path.join(outDir, 'report.xlsx'));
+    files.xlsx = 'report.xlsx';
+  } catch (err) {
+    log(`Could not create the Excel file: ${err.message}`, 'warn');
   }
   report.files = files;
   return files;

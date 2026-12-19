@@ -160,4 +160,40 @@ async function loadDesign(link, auth, outDir, log) {
   return { fileKey, name: data.name, frames };
 }
 
-module.exports = { parseFigmaUrl, getMe, loadDesign, extractFrameSpec };
+// Quick look at the screens a link points to, for the setup wizard: names, sizes and small PNG previews.
+async function previewDesign(link, auth) {
+  const { fileKey, nodeId } = parseFigmaUrl(link);
+  let targetId = nodeId;
+  let note = '';
+  if (!targetId) {
+    const file = await figmaGet(`/files/${fileKey}?depth=1`, auth);
+    const firstPage = file.document.children[0];
+    targetId = firstPage.id;
+    note = `The link has no node-id, so the first page "${firstPage.name}" is shown.`;
+  }
+  const data = await figmaGet(`/files/${fileKey}/nodes?ids=${encodeURIComponent(targetId)}&depth=3`, auth);
+  const root = data.nodes?.[targetId]?.document;
+  if (!root) throw new Error(`Node ${targetId} was not found in the Figma file`);
+  const all = screensUnder(root);
+  const screens = all.slice(0, MAX_FRAMES);
+  const widest = Math.max(0, ...screens.map(s => s.absoluteBoundingBox?.width || 0));
+  let images = {};
+  if (screens.length) {
+    const ids = encodeURIComponent(screens.map(s => s.id).join(','));
+    images = (await figmaGet(`/images/${fileKey}?ids=${ids}&format=png&scale=${widest > 1000 ? 0.5 : 1}`, auth)).images || {};
+  }
+  return {
+    name: data.name,
+    note,
+    total: all.length,
+    frames: screens.map(s => ({
+      id: s.id,
+      name: s.name,
+      width: Math.round(s.absoluteBoundingBox?.width || 0),
+      height: Math.round(s.absoluteBoundingBox?.height || 0),
+      image: images[s.id] || null,
+    })),
+  };
+}
+
+module.exports = { parseFigmaUrl, getMe, loadDesign, extractFrameSpec, previewDesign };

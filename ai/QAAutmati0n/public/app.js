@@ -12,7 +12,7 @@ const api = async (url, body) => {
 
 // Shared gradient for every score ring.
 document.body.insertAdjacentHTML('beforeend', `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-  <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6d5efc"/><stop offset=".5" stop-color="#a855f7"/><stop offset="1" stop-color="#e5487d"/></linearGradient>
+  <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9c7bff"/><stop offset="1" stop-color="#4b22ef"/></linearGradient>
 </defs></svg>`);
 
 function countUp(el, to, duration = 900) {
@@ -26,22 +26,38 @@ function countUp(el, to, duration = 900) {
   requestAnimationFrame(frame);
 }
 
+const VIEWS = ['dashboard', 'reports', 'setup', 'run', 'report'];
+const TITLES = { dashboard: 'Dashboard', reports: 'Reports', setup: 'New audit', run: 'Running audit', report: 'Report' };
 function showView(name) {
-  for (const v of ['setup', 'run', 'report']) $(`view-${v}`).hidden = v !== name;
-  $('newAudit').hidden = name === 'setup';
+  $('landing').hidden = true;
+  $('shell').hidden = false;
+  for (const v of VIEWS) $(`view-${v}`).hidden = v !== name;
+  $('newAudit').hidden = ['setup', 'dashboard', 'reports'].includes(name);
+  const navKey = name === 'report' ? 'reports' : name;
+  document.querySelectorAll('.side [data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === navKey));
+  $('pageTitle').textContent = name === 'report' && state.report ? `Report · ${state.report.meta?.figmaFile || ''}` : TITLES[name];
+  document.title = `${TITLES[name]} · LayoutPatrol`;
+  setDrawer(false);
   window.scrollTo({ top: 0 });
 }
+// Keep the address bar in step with the view, so refresh and Back work.
+const setHash = h => { if (location.hash !== `#${h}`) history.pushState(null, '', `#${h}`); };
+
+function setDrawer(open) {
+  $('shell').classList.toggle('open', open);
+  $('hamb').setAttribute('aria-expanded', open);
+}
+$('hamb').addEventListener('click', () => setDrawer(true));
+$('shade').addEventListener('click', () => setDrawer(false));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') setDrawer(false); });
 
 function showError(msg) {
   $('formError').textContent = msg;
   $('formError').hidden = !msg;
 }
 
-$('newAudit').addEventListener('click', () => {
-  $('recent').value = '';
-  showView('setup');
-});
-$('backToSetup').addEventListener('click', () => showView('setup'));
+$('newAudit').addEventListener('click', () => { location.hash = 'new'; });
+$('backToSetup').addEventListener('click', () => { location.hash = 'new'; });
 
 // ---------- Figma connection ----------
 let figmaConnected = false;
@@ -57,13 +73,18 @@ function renderFigma(status) {
     $('figmaAvatar').src = status.user.img || '';
     $('figmaAvatar').hidden = !status.user.img;
   }
+  $('sideFigma').classList.toggle('on', status.connected);
+  updateChecklist();
+  $('sideFigma').querySelector('span').textContent = status.connected ? status.user.handle : 'Not connected';
+  if (wiz.step === 1 && !$('view-setup').hidden) loadFrames(); else renderFrames();
+  if (!$('view-dashboard').hidden) renderDashboard();
 }
 
 async function loadFigmaStatus() {
   renderFigma(await api('/api/figma/status'));
   const flag = new URLSearchParams(location.search).get('figma');
   if (flag === 'error') showError('Figma connection was cancelled or failed. Try again.');
-  if (flag) history.replaceState(null, '', '/');
+  if (flag) { history.replaceState(null, '', '/#new'); route(); }
 }
 
 $('figmaTokenBtn').addEventListener('click', async () => {
@@ -147,6 +168,344 @@ function applyFlow() {
 form.addEventListener('change', e => { if (e.target.name === 'flow') applyFlow(); });
 applyFlow();
 
+// ---------- New audit wizard ----------
+// Five steps in one form: every field keeps its name, so the submit code below reads them as before.
+const STEP_NAMES = ['', 'Design', 'Website', 'Login', 'Test plan', 'Review'];
+const FLOW_NAMES = { crawl: 'Click everything', walk: 'Walk forward', explore: 'Explore links', steps: 'My steps', none: 'Just this page' };
+const CHECK_NAMES = { fontSize: 'Font size', fontFamily: 'Font family', modal: 'Popups', fontStyle: 'Weight & line height', color: 'Colors', layout: 'Spacing & layout', content: 'Text content', behaviour: 'Links & errors' };
+const wiz = { step: 1, visited: new Set([1]), frames: null, framesKey: '', framesBusy: false, framesError: '', selected: '', site: null, siteKey: '', siteBusy: '', siteError: '', mode: 'side' };
+const isWebLink = s => /^https?:\/\/[^\s/]+\.?[^\s]*$/i.test(s);
+const loginFrame = () => wiz.frames?.frames.find(fr => /log\s*-?\s*in|sign\s*-?\s*in|auth/i.test(fr.name));
+const selectedFrame = () => wiz.frames?.frames.find(fr => fr.id === wiz.selected) || null;
+const WIZ_ICON = {
+  frames: '<svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>',
+  page: '<svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 9h18"/></svg>',
+  lock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  warn: '<svg viewBox="0 0 24 24"><path d="M12 3l10 18H2zM12 10v4M12 17.5v.5"/></svg>',
+};
+const spinner = text => `<div class="pv-empty loading"><i class="spin"></i><span>${esc(text)}</span></div>`;
+const emptyPane = (icon, text) => `<div class="pv-empty">${WIZ_ICON[icon]}<span>${text}</span></div>`;
+
+function wizGo(n) {
+  n = Math.max(1, Math.min(5, n));
+  wiz.step = n;
+  wiz.visited.add(n);
+  document.querySelectorAll('.wiz-panel').forEach(p => { p.hidden = Number(p.dataset.panel) !== n; });
+  document.querySelectorAll('#wizSteps li').forEach(li => {
+    const k = Number(li.dataset.step);
+    li.classList.toggle('on', k === n);
+    li.querySelector('button').setAttribute('aria-current', k === n ? 'step' : 'false');
+  });
+  $('wizBack').style.visibility = n === 1 ? 'hidden' : '';
+  $('wizNext').hidden = n === 5;
+  $('runBtn').hidden = n !== 5;
+  $('wizNext').innerHTML = `Next: ${STEP_NAMES[n + 1] || ''}<svg class="ico" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>`;
+  $('wizWhere').textContent = `Step ${n} of 5 · ${STEP_NAMES[n]}`;
+  showError('');
+  const shown = !$('view-setup').hidden;
+  if (n === 1) shown ? loadFrames() : renderFrames();
+  if (n === 2 || n === 3) { if (shown) loadSite(); renderSite(); }
+  updateChecklist();
+  if (shown) window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
+}
+$('wizSteps').addEventListener('click', e => { const li = e.target.closest('li[data-step]'); if (li) wizGo(Number(li.dataset.step)); });
+$('wizBack').addEventListener('click', () => wizGo(wiz.step - 1));
+$('wizNext').addEventListener('click', () => wizGo(wiz.step + 1));
+
+// Enter moves the wizard on instead of starting the audit from step 1.
+form.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.isComposing || e.target.tagName !== 'INPUT' || ['checkbox', 'radio'].includes(e.target.type)) return;
+  e.preventDefault();
+  const id = e.target.id;
+  if (id === 'figmaToken') return $('figmaTokenBtn').click();
+  if (id === 'figmaUrl') return loadFrames(true);
+  if (id === 'testUrl') return loadSite({ force: true });
+  if (id === 'email' || id === 'password') return $('tryLogin').click();
+  if (wiz.step < 5) wizGo(wiz.step + 1); else form.requestSubmit();
+});
+
+// ----- Step 1: Figma screens -----
+async function loadFrames(force = false) {
+  const url = form.elements.figmaUrl.value.trim();
+  if (!url || !figmaConnected) { wiz.frames = null; wiz.framesError = ''; return renderFrames(); }
+  if (!force && (wiz.framesKey === url || wiz.framesBusy)) return renderFrames();
+  wiz.framesKey = url;
+  wiz.framesBusy = true;
+  wiz.framesError = '';
+  renderFrames();
+  try {
+    const data = await api('/api/figma/preview', { figmaUrl: url });
+    if (wiz.framesKey !== url) return;
+    wiz.frames = data;
+    if (!data.frames.some(fr => fr.id === wiz.selected)) wiz.selected = data.frames.find(fr => fr !== loginFrame())?.id || data.frames[0]?.id || '';
+  } catch (err) {
+    wiz.frames = null;
+    wiz.framesError = err.message;
+  } finally {
+    wiz.framesBusy = false;
+    renderFrames();
+    renderSite();
+    updateChecklist();
+  }
+}
+$('loadFrames').addEventListener('click', () => {
+  if (!figmaConnected) return showError('Connect Figma first, with the button or an access token.');
+  if (!form.elements.figmaUrl.value.trim()) return showError('Paste the Figma design link first.');
+  showError('');
+  loadFrames(true);
+});
+
+function renderFrames() {
+  const state = $('framesState');
+  const grid = $('frameGrid');
+  const frames = wiz.frames?.frames || [];
+  const setState = (icon, title, text) => {
+    state.hidden = false;
+    grid.hidden = true;
+    state.className = `empty-state${icon === 'warn' ? ' bad' : ''}`;
+    state.innerHTML = `${WIZ_ICON[icon]}<b>${esc(title)}</b><span>${text}</span>`;
+  };
+  $('frameFilter').hidden = frames.length < 7;
+  if (wiz.framesBusy) {
+    $('framesTitle').textContent = 'Loading your screens…';
+    $('framesSub').textContent = 'Reading the Figma file';
+    state.hidden = true;
+    grid.hidden = false;
+    grid.innerHTML = '<div class="frame-card skel"><i></i><b></b></div>'.repeat(6);
+    return;
+  }
+  if (wiz.framesError) return setState('warn', 'Could not load the screens', esc(wiz.framesError));
+  if (!figmaConnected) { $('framesTitle').textContent = 'Your screens'; $('framesSub').textContent = 'Figma is not connected'; return setState('frames', 'Connect Figma to see your screens', $('oauthBtn').hidden ? 'Paste your access token above and press <em>Connect</em>.' : 'Use <em>Connect with Figma</em> above, or paste an access token.'); }
+  if (!wiz.frames) { $('framesTitle').textContent = 'Your screens'; $('framesSub').textContent = 'Nothing loaded yet'; return setState('frames', 'Your Figma screens show up here', 'Paste the design link, then press <em>Load screens</em>.'); }
+  $('framesTitle').textContent = wiz.frames.name || 'Figma file';
+  $('framesSub').textContent = `${frames.length} screen${frames.length === 1 ? '' : 's'}${wiz.frames.total > frames.length ? ` (first ${frames.length} of ${wiz.frames.total})` : ''}${wiz.frames.note ? ` · ${wiz.frames.note}` : ''}`;
+  if (!frames.length) return setState('warn', 'No screens under this link', 'Link a frame, or the section or page that holds your frames.');
+  state.hidden = true;
+  grid.hidden = false;
+  const q = $('frameFilter').value.trim().toLowerCase();
+  const login = loginFrame();
+  grid.innerHTML = frames.filter(fr => !q || fr.name.toLowerCase().includes(q)).map(fr => `
+    <button type="button" class="frame-card${fr.id === wiz.selected ? ' on' : ''}" data-frame="${esc(fr.id)}" aria-pressed="${fr.id === wiz.selected}">
+      <i class="thumb">${fr.image ? `<img src="${esc(fr.image)}" alt="" loading="lazy">` : WIZ_ICON.frames}</i>
+      <b title="${esc(fr.name)}">${esc(fr.name)}</b>
+      <small>${fr.width} × ${fr.height}<em>${fr.width && fr.width < 600 ? 'Mobile' : 'Desktop'}</em>${fr === login ? '<em class="lg">Login</em>' : ''}</small>
+    </button>`).join('') || '<p class="muted">No screen matches this filter.</p>';
+}
+$('frameFilter').addEventListener('input', renderFrames);
+$('frameGrid').addEventListener('click', e => {
+  const card = e.target.closest('[data-frame]');
+  if (!card) return;
+  wiz.selected = card.dataset.frame;
+  renderFrames();
+  renderSite();
+});
+$('frameGrid').addEventListener('dblclick', e => { if (e.target.closest('[data-frame]')) wizGo(2); });
+form.elements.figmaUrl.addEventListener('change', () => loadFrames());
+
+// ----- Steps 2 and 3: the live page -----
+// "Auto" view follows the chosen Figma screen, as the audit does.
+function viewFor() {
+  const f = form.elements;
+  const frame = selectedFrame() || wiz.frames?.frames[0];
+  const width = Number(f.viewportWidth.value) || frame?.width || 0;
+  const device = f.device.value === 'auto' ? (frame && frame.width < 600 ? 'mobile' : 'desktop') : f.device.value;
+  return { device, width };
+}
+
+async function loadSite({ force = false, signIn = false } = {}) {
+  const f = form.elements;
+  const url = f.testUrl.value.trim();
+  if (!isWebLink(url)) { wiz.site = null; wiz.siteError = url ? 'The testing link must start with http:// or https://' : ''; return renderSite(); }
+  const view = viewFor();
+  const key = `${url}|${view.device}|${view.width}`;
+  if (wiz.siteBusy || (!force && !signIn && wiz.siteKey === key && (wiz.site || wiz.siteError))) return renderSite();
+  wiz.siteKey = key;
+  wiz.siteBusy = signIn ? 'login' : 'page';
+  wiz.siteError = '';
+  renderSite();
+  try {
+    const body = { url, ...view };
+    if (signIn) body.signIn = { email: f.email.value.trim(), password: f.password.value, loginFlow: f.loginFlow.value, selectors: Object.fromEntries(SELECTOR_KEYS.map(k => [k.slice(4), f[k].value.trim()])) };
+    wiz.site = await api('/api/site/preview', body);
+  } catch (err) {
+    wiz.site = null;
+    wiz.siteError = err.message;
+  } finally {
+    wiz.siteBusy = '';
+    renderSite();
+    updateChecklist();
+  }
+}
+$('loadSite').addEventListener('click', () => loadSite({ force: true }));
+$('tryLogin').addEventListener('click', () => {
+  const f = form.elements;
+  if (!isWebLink(f.testUrl.value.trim())) { showError('Add the testing link in step 2 first.'); return; }
+  if (!f.email.value.trim() || !f.password.value) { showError('Add the login email and password to try the login.'); return; }
+  showError('');
+  loadSite({ signIn: true });
+});
+form.elements.testUrl.addEventListener('change', () => { if (wiz.step === 2) loadSite(); });
+form.elements.device.addEventListener('change', () => { if (wiz.step === 2) loadSite(); });
+
+function frameImg(fr) {
+  return fr?.image ? `<img src="${esc(fr.image)}" alt="Figma screen ${esc(fr.name)}">` : emptyPane('frames', fr ? 'This screen has no preview image' : figmaConnected ? 'Load screens in step 1' : 'Connect Figma in step 1');
+}
+
+function renderSite() {
+  const s = wiz.site;
+  const busy = wiz.siteBusy;
+  const fr = selectedFrame();
+  const frames = wiz.frames?.frames || [];
+
+  // Step 2: pick a frame and compare.
+  $('cmpFrame').innerHTML = frames.length
+    ? frames.map(x => `<option value="${esc(x.id)}"${x.id === wiz.selected ? ' selected' : ''}>${esc(x.name)} · ${x.width}×${x.height}</option>`).join('')
+    : `<option value="">${figmaConnected ? 'Load screens in step 1' : 'Connect Figma in step 1'}</option>`;
+  $('cmpFrame').disabled = !frames.length;
+  $('cmpFigmaName').textContent = fr ? fr.name : 'No screen';
+  $('cmpFigma').innerHTML = frameImg(fr);
+  const live = busy ? spinner(busy === 'login' ? 'Signing in…' : 'Opening the page in Chromium…')
+    : s ? `<img src="${s.image}" alt="Live page">`
+      : wiz.siteError ? emptyPane('warn', esc(wiz.siteError))
+        : emptyPane('page', 'Add the testing link and press <em>Open page</em>');
+  $('cmpLive').innerHTML = live;
+  $('cmpLiveName').textContent = s ? `${s.title || host(s.finalUrl)} · ${s.width}px` : busy ? 'Opening…' : 'Not opened';
+  const stacked = wiz.mode !== 'side';
+  $('cmpPanes').hidden = stacked;
+  $('cmpStack').hidden = !stacked;
+  $('cmpRangeBox').hidden = wiz.mode !== 'overlay';
+  if (stacked) {
+    $('cmpStack').className = `cmp-stack ${wiz.mode}`;
+    $('cmpStack').innerHTML = fr?.image && s && !busy
+      ? `<img src="${esc(fr.image)}" alt=""><img class="top" src="${s.image}" alt="" style="opacity:${wiz.mode === 'diff' ? 1 : $('cmpRange').value / 100}">`
+      : emptyPane('frames', 'Pick a Figma screen and open the page to overlay them');
+  }
+
+  // Step 3: the login screen.
+  const lf = loginFrame();
+  $('loginFigmaFig').hidden = !lf;
+  if (lf) { $('loginFigmaName').textContent = `${lf.name} (matched by name)`; $('loginFigma').innerHTML = frameImg(lf); }
+  $('loginLive').innerHTML = busy ? spinner(busy === 'login' ? 'Opening the login page…' : 'Opening the page…')
+    : s ? `<img src="${s.image}" alt="Login screen">`
+      : wiz.siteError ? emptyPane('warn', esc(wiz.siteError)) : emptyPane('lock', 'Add the testing link in step 2 to see the login screen');
+  $('loginLiveName').textContent = s ? (s.title || host(s.finalUrl)) : 'Not opened';
+  const a = s?.after;
+  $('afterFig').hidden = !a || busy;
+  if (a && !busy) {
+    $('afterFig').querySelector('.ptag').className = `ptag ${a.ok ? 'ok' : 'bad'}`;
+    $('afterFig').querySelector('.ptag').textContent = a.ok ? 'After login' : 'Login failed';
+    $('afterName').textContent = a.title || (a.url ? host(a.url) : '');
+    $('afterLive').innerHTML = a.image ? `<img src="${a.image}" alt="Screen after login">` : emptyPane('warn', esc(a.error || 'No screenshot'));
+  }
+  $('loginLog').hidden = !a?.steps?.length || Boolean(busy);
+  $('loginLog').innerHTML = (a?.steps || []).map(st => `<li class="${esc(st.level)}">${esc(st.msg)}</li>`).join('')
+    + (a && !a.ok ? `<li class="error">${esc(a.error)}</li>` : '');
+  let badge;
+  if (busy) badge = `<span class="badge"><i class="spin sm"></i>${busy === 'login' ? 'Trying to sign in…' : 'Opening the page…'}</span>`;
+  else if (a?.ok) badge = '<span class="badge ok">✓ Login works</span><span class="muted">The agent can sign in with this account.</span>';
+  else if (a) badge = '<span class="badge bad">Login failed</span><span class="muted">Check the email, password or login steps.</span>';
+  else if (!s) badge = `<span class="badge">${wiz.siteError ? 'Could not open the page' : 'Not opened yet'}</span>`;
+  else if (s.login.password) badge = '<span class="badge ok">Login form found</span><span class="muted">Email and password fields are on this page.</span>';
+  else if (s.login.email) badge = '<span class="badge ok">Login form found</span><span class="muted">Email field here, the password comes on the next screen.</span>';
+  else badge = '<span class="badge warn">No login form on this page</span><span class="muted">If your app has a login, put the login page link in step 2.</span>';
+  $('loginStatus').innerHTML = `${badge}${s && !busy ? '<button type="button" class="link" data-reload>Reload</button>' : ''}`;
+  $('loadSite').disabled = $('tryLogin').disabled = Boolean(busy);
+}
+// Screenshots are small next to each other: click one to see it full size.
+document.querySelector('.wiz').addEventListener('click', e => {
+  const img = e.target.closest('.pv-img img');
+  if (!img) return;
+  const box = document.createElement('div');
+  box.className = 'zoom';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', img.alt || 'Screenshot');
+  box.innerHTML = `<button type="button" aria-label="Close">×</button><img src="${img.src}" alt="${esc(img.alt)}">`;
+  const close = () => { box.remove(); removeEventListener('keydown', onKey); };
+  const onKey = ev => { if (ev.key === 'Escape') close(); };
+  box.addEventListener('click', close);
+  addEventListener('keydown', onKey);
+  document.body.append(box);
+  box.querySelector('button').focus();
+});
+$('loginStatus').addEventListener('click', e => { if (e.target.closest('[data-reload]')) loadSite({ force: true }); });
+$('cmpFrame').addEventListener('change', e => { wiz.selected = e.target.value; renderFrames(); renderSite(); });
+$('cmpMode').addEventListener('click', e => {
+  const b = e.target.closest('[data-mode]');
+  if (!b) return;
+  wiz.mode = b.dataset.mode;
+  $('cmpMode').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  renderSite();
+});
+$('cmpRange').addEventListener('input', () => { const top = $('cmpStack').querySelector('.top'); if (top) top.style.opacity = $('cmpRange').value / 100; });
+
+// ----- Step 5: review -----
+function renderReview() {
+  const f = form.elements;
+  const frames = wiz.frames?.frames || [];
+  const checks = [...form.querySelectorAll('input[name="checks"]:checked')].map(b => CHECK_NAMES[b.value]);
+  const view = viewFor();
+  const signs = f.email.value.trim() && f.password.value;
+  const a = wiz.site?.after;
+  const card = (n, icon, title, ok, body) => `
+    <article class="rv${ok ? '' : ' todo'}">
+      <header><i>${ok ? '✓' : n}</i><b>${title}</b><button type="button" class="link" data-edit="${n}">Edit</button></header>
+      ${body}
+    </article>`;
+  const thumbs = frames.slice(0, 4).map(fr => `<span>${fr.image ? `<img src="${esc(fr.image)}" alt="">` : ''}</span>`).join('');
+  $('reviewGrid').innerHTML = [
+    card(1, 'frames', 'Design', figmaConnected && f.figmaUrl.value.trim(),
+      !figmaConnected ? '<p class="warn-text">Figma is not connected.</p>'
+        : !f.figmaUrl.value.trim() ? '<p class="warn-text">Add the Figma design link.</p>'
+          : `<p><b>${esc(wiz.frames?.name || 'Figma design')}</b><br><span class="muted">${frames.length ? `${frames.length} screens loaded` : 'Screens not loaded yet (the audit loads them anyway)'}</span></p>${thumbs ? `<div class="rv-thumbs">${thumbs}</div>` : ''}`),
+    card(2, 'page', 'Website', isWebLink(f.testUrl.value.trim()),
+      isWebLink(f.testUrl.value.trim())
+        ? `<p><b>${esc(host(f.testUrl.value.trim()))}</b><br><span class="muted">${view.device === 'mobile' ? 'Mobile' : 'Desktop'} view${view.width ? `, ${view.width}px wide` : ''}</span></p>${wiz.site ? `<div class="rv-shot"><img src="${wiz.site.image}" alt=""></div>` : ''}`
+        : '<p class="warn-text">Add the testing link.</p>'),
+    card(3, 'lock', 'Login', true,
+      signs ? `<p><b>${esc(f.email.value.trim())}</b><br><span class="muted">${f.loginFlow.selectedOptions[0].text}</span></p><p class="${a?.ok ? 'ok-text' : a ? 'warn-text' : 'muted'}">${a?.ok ? '✓ Login tested and works' : a ? 'The last login try failed' : 'Login not tried yet'}</p>`
+        : '<p><b>No login</b><br><span class="muted">The agent checks the start page as it is.</span></p>'),
+    card(4, 'frames', 'Test plan', checks.length && (f.flow.value !== 'steps' || readSteps().length),
+      `<p><b>${FLOW_NAMES[f.flow.value]}</b>${f.flow.value === 'steps' ? `<br><span class="muted">${readSteps().length} step(s)</span>` : ''}</p>
+       <div class="rv-chips">${checks.map(c => `<span>${esc(c)}</span>`).join('') || '<p class="warn-text">Pick at least one check.</p>'}</div>`),
+  ].join('');
+}
+$('reviewGrid').addEventListener('click', e => { const b = e.target.closest('[data-edit]'); if (b) wizGo(Number(b.dataset.edit)); });
+
+// ----- Progress -----
+function updateChecklist() {
+  const f = form.elements;
+  const creds = Boolean(f.email.value.trim() && f.password.value);
+  const noLogin = !f.email.value.trim() && !f.password.value;
+  const ok = {
+    1: figmaConnected && Boolean(f.figmaUrl.value.trim()),
+    2: isWebLink(f.testUrl.value.trim()),
+    3: creds || (noLogin && wiz.visited.has(3)),
+    4: (f.flow.value !== 'steps' || readSteps().length > 0) && form.querySelectorAll('input[name="checks"]:checked').length > 0,
+  };
+  const sub = {
+    1: wiz.frames ? `${wiz.frames.frames.length} screens loaded` : ok[1] ? 'Link added' : 'Figma screens',
+    2: ok[2] ? host(f.testUrl.value.trim()) : 'Live page vs design',
+    3: wiz.site?.after?.ok ? 'Login works' : creds ? 'Account added' : ok[3] ? 'No login' : 'Login screen',
+    4: FLOW_NAMES[f.flow.value],
+    5: 'Start the audit',
+  };
+  const n = Object.values(ok).filter(Boolean).length;
+  document.querySelectorAll('#wizSteps li').forEach(li => {
+    const k = Number(li.dataset.step);
+    li.classList.toggle('done', Boolean(ok[k]));
+    li.classList.toggle('todo', k < 5 && !ok[k] && wiz.visited.has(k) && k !== wiz.step);
+    li.querySelector('[data-sub]').textContent = sub[k];
+  });
+  $('readyCount').textContent = `${n} of 4`;
+  $('readyText').textContent = n === 4 ? 'Ready to start' : 'steps ready';
+  $('readyBar').style.width = `${n * 25}%`;
+  document.querySelector('.wiz-head').classList.toggle('all-ready', n === 4);
+  if (wiz.step === 5) renderReview();
+}
+form.addEventListener('input', updateChecklist);
+form.addEventListener('change', updateChecklist);
+$('stepList').addEventListener('click', () => setTimeout(updateChecklist));
+
 // ---------- Run ----------
 const STAGES = ['figma', 'login', 'screens', 'compare', 'report'];
 const PLACEHOLDER = {
@@ -167,6 +526,11 @@ function setStages(outcome) {
   });
   if (!outcome && $('liveImg').hidden) $('placeholderText').textContent = PLACEHOLDER[STAGES[stage]] || '';
   if (!outcome && PLACEHOLDER[STAGES[stage]]) $('nowText').textContent = PLACEHOLDER[STAGES[stage]];
+  const pct = outcome === 'done' ? 100 : Math.min(96, Math.round((Math.max(stage, 0) / STAGES.length) * 100 + (outcome ? 0 : 8)));
+  $('runBar').style.width = `${pct}%`;
+  $('runBar').classList.toggle('fail', outcome === 'fail');
+  $('runPct').textContent = outcome === 'fail' ? 'Stopped' : `${pct}%`;
+  $('runStageName').textContent = outcome === 'done' ? 'Report ready' : document.querySelectorAll('#stages li b')[stage]?.textContent || 'Starting';
 }
 
 function updateCounters() {
@@ -268,6 +632,9 @@ function startRun(body) {
   clearInterval(timerId);
   timerId = setInterval(tick, 1000);
   tick();
+  runStarted = true;
+  $('navRun').hidden = false;
+  setHash('run');
   showView('run');
 }
 
@@ -284,9 +651,12 @@ form.addEventListener('submit', async e => {
   e.preventDefault();
   showError('');
   const f = form.elements;
-  if (!figmaConnected) return showError('Connect Figma first.');
-  if (!f.figmaUrl.value.trim()) return showError('Add the Figma design link.');
-  if (!f.testUrl.value.trim()) return showError('Add the testing link of your website.');
+  if (wiz.step < 5) return wizGo(wiz.step + 1);
+  // A missing field sends the user back to the step that holds it.
+  const failAt = (n, msg) => { wizGo(n); showError(msg); };
+  if (!figmaConnected) return failAt(1, 'Connect Figma first.');
+  if (!f.figmaUrl.value.trim()) return failAt(1, 'Add the Figma design link.');
+  if (!f.testUrl.value.trim()) return failAt(2, 'Add the testing link of your website.');
   // The selector boxes take CSS selectors only. Credentials that ended up there (usually via browser autofill)
   // are cleared rather than blocking the run.
   const cleared = SELECTOR_KEYS.filter(k => {
@@ -294,9 +664,9 @@ form.addEventListener('submit', async e => {
     return v && (v === f.email.value.trim() || v === f.password.value || (/@/.test(v) && !/[[\]]/.test(v)));
   });
   cleared.forEach(k => { f[k].value = ''; });
-  if (f.flow.value === 'steps' && !readSteps().length) return showError('Add at least one step, or pick another way to move through the app.');
+  if (f.flow.value === 'steps' && !readSteps().length) return failAt(4, 'Add at least one step, or pick another way to move through the app.');
   const checks = [...form.querySelectorAll('input[name="checks"]:checked')].map(b => b.value);
-  if (!checks.length) return showError('Pick at least one thing to check under “What to check”.');
+  if (!checks.length) return failAt(4, 'Pick at least one thing to check under “What to check”.');
   try { localStorage.setItem('qa-form', JSON.stringify({ ...Object.fromEntries(REMEMBER.map(k => [k, f[k].value])), checkLogin: f.checkLogin.checked, fillForms: f.fillForms.checked, allowSubmit: f.allowSubmit.checked, steps: readSteps(), checks })); } catch { /* ignore */ }
 
   const body = {
@@ -328,6 +698,7 @@ form.addEventListener('submit', async e => {
   } catch (err) {
     return showError(err.message);
   }
+  wizGo(1);
   startRun(body);
   if (cleared.length) addLog({ msg: `Removed your email/password from ${cleared.length} Custom CSS selector box(es); those boxes only take selectors, so auto-detect is used.`, level: 'warn' });
   source?.close();
@@ -430,13 +801,21 @@ function renderReport(id, report) {
   state.screen = Math.max(0, steps.findIndex(s => counted(s.issues).length));
   const s = report.summary;
   const m = report.meta;
-  $('reportMeta').textContent = `${m.testUrl} · Figma “${m.figmaFile}” · ${m.viewportWidth}px · ${new Date(report.createdAt).toLocaleString()}`;
+  $('reportTitle').textContent = m.figmaFile || 'Design QA report';
+  $('reportMeta').innerHTML = [
+    `<a class="meta-chip" href="${esc(m.testUrl)}" target="_blank" rel="noopener">${esc(host(m.testUrl))}</a>`,
+    `<span class="meta-chip">${m.viewportWidth}px${m.device && m.device !== 'auto' ? ` · ${esc(m.device)}` : ''}</span>`,
+    `<span class="meta-chip">${steps.length} screen${steps.length === 1 ? '' : 's'}</span>`,
+    `<span class="meta-chip">${esc(when(report.createdAt))}</span>`,
+  ].join('');
+  $('screenCount').textContent = steps.length;
   const dir = `/reports/${encodeURIComponent(id)}/`;
   $('downloadPdf').hidden = !report.files?.pdf;
   $('downloadHtml').hidden = !report.files?.html;
   if (report.files?.pdf) $('downloadPdf').href = dir + report.files.pdf;
   if (report.files?.html) $('downloadHtml').href = dir + report.files.html;
   $('downloadJson').href = `/api/reports/${encodeURIComponent(id)}`;
+  $('downloadXlsx').href = `/api/reports/${encodeURIComponent(id)}/xlsx`;
   $('downloadJson').download = `design-qa-${id}.json`;
   $('reportWarning').hidden = !m.warning;
   $('reportWarning').textContent = m.warning ? `The agent stopped early: ${m.warning}. Only the screens captured before that are in this report.` : '';
@@ -463,6 +842,7 @@ function renderReport(id, report) {
   renderBreakdown();
   renderTabs();
   renderScreen();
+  setHash(`report-${id}`);
   showView('report');
   if (s.totalIssues === 0 && steps.length) confetti();
 }
@@ -773,23 +1153,196 @@ document.addEventListener('keydown', e => {
 
 function confetti() {
   if (reducedMotion) return;
-  const colors = ['#6d5efc', '#a855f7', '#e5487d', '#f6b73c', '#22c55e', '#3b82f6'];
+  const colors = ['#4b22ef', '#794aff', '#c4b8ff', '#e0461c', '#f4b860', '#05795b'];
   $('confetti').innerHTML = Array.from({ length: 90 }, () =>
     `<i style="left:${Math.random() * 100}%;background:${colors[Math.floor(Math.random() * colors.length)]};animation-duration:${2 + Math.random() * 2}s;animation-delay:${Math.random() * 0.6}s;transform:rotate(${Math.random() * 360}deg)"></i>`).join('');
   setTimeout(() => { $('confetti').innerHTML = ''; }, 5000);
 }
 
 // ---------- Past reports ----------
+let reportsList = [];
+let runStarted = false;
+
 async function loadRecent() {
-  const list = await api('/api/reports').catch(() => []);
+  reportsList = await api('/api/reports').catch(() => []);
+  const list = reportsList;
   $('recent').innerHTML = `<option value="">${list.length ? 'Past reports' : 'No past reports'}</option>${list.map(r =>
     `<option value="${esc(r.id)}">${new Date(r.createdAt).toLocaleString()} · ${esc(r.figmaFile)} · ${r.summary.score != null ? `${r.summary.score}% · ` : ''}${r.summary.totalIssues} issues</option>`).join('')}`;
+  renderDashboard();
+  renderReportList();
+  renderLandingFacts();
 }
 
-$('recent').addEventListener('change', async e => {
+$('recent').addEventListener('change', e => {
   if (!e.target.value) return;
-  renderReport(e.target.value, await api(`/api/reports/${encodeURIComponent(e.target.value)}`));
+  location.hash = `report-${e.target.value}`;
+  e.target.value = '';
 });
 
+// ---------- Dashboard ----------
+const ARROW = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
+const host = u => { try { return new URL(u).host; } catch { return u || ''; } };
+const day = d => new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const when = d => new Date(d).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const scorePill = s => (s == null ? '<span class="pill">No frame match</span>'
+  : `<span class="pill ${s >= 90 ? 'good' : s >= 75 ? 'warn' : 'hot'}">${s}% match</span>`);
+
+function reportRow(r) {
+  const s = r.summary;
+  return `<a class="row" href="#report-${esc(r.id)}" data-search="${esc(`${r.figmaFile} ${host(r.testUrl)} ${when(r.createdAt)}`.toLowerCase())}">
+    <div><b>${esc(r.figmaFile || 'Untitled Figma file')}</b><small>${esc(host(r.testUrl))} · ${when(r.createdAt)}</small></div>
+    <span class="n">${s.steps} screen${s.steps === 1 ? '' : 's'} · ${s.totalIssues} difference${s.totalIssues === 1 ? '' : 's'}</span>
+    ${scorePill(s.score)}
+    ${s.bySeverity?.high ? `<span class="pill hot">${s.bySeverity.high} high</span>` : '<span></span>'}
+    ${ARROW}
+  </a>`;
+}
+
+function renderDashboard() {
+  const list = reportsList;
+  const connect = figmaConnected ? '' : `<div class="card connect-card"><div><b>Connect Figma to run an audit</b><p>Paste a personal access token on the New audit page.</p></div><a class="btn primary" href="#new">Connect Figma</a></div>`;
+  if (!list.length) {
+    $('dash').innerHTML = `${connect}<div class="card empty"><svg class="mark" viewBox="0 0 586 586" aria-hidden="true"><use href="#lp-mark"/></svg>
+      <h2>Run your first audit</h2><p>Paste a Figma link and a staging URL. LayoutPatrol checks each screen and saves the report here.</p>
+      <a class="btn primary lg" href="#new">Start a new audit</a></div>`;
+    return;
+  }
+  const sum = k => list.reduce((n, r) => n + (r.summary[k] || 0), 0);
+  const sev = (r, k) => r.summary.bySeverity?.[k] || 0;
+  const scored = list.filter(r => r.summary.score != null).map(r => r.summary.score);
+  const avg = scored.length ? Math.round(scored.reduce((a, b) => a + b, 0) / scored.length) : null;
+  const high = list.reduce((n, r) => n + sev(r, 'high'), 0);
+  const last = list.slice(0, 8).reverse();
+  const max = Math.max(1, ...last.map(r => r.summary.totalIssues));
+
+  const cats = {};
+  list.forEach(r => Object.entries(r.summary.byCategory || {}).forEach(([c, n]) => { if (c !== 'Not in Figma') cats[c] = (cats[c] || 0) + n; }));
+  const top = Object.entries(cats).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const topMax = top[0]?.[1] || 1;
+
+  const sites = {};
+  list.forEach(r => { (sites[host(r.testUrl)] ||= []).push(r); });
+  const siteRows = Object.entries(sites).map(([h, rs]) => {
+    const sc = rs.filter(r => r.summary.score != null);
+    return { h, n: rs.length, a: sc.length ? Math.round(sc.reduce((n, r) => n + r.summary.score, 0) / sc.length) : null, last: rs[0] };
+  });
+
+  const latest = list[0];
+  const ls = latest.summary;
+  const big = ring(ls.score, 132, 11);
+  const bar = r => {
+    const t = r.summary.totalIssues;
+    const parts = ['high', 'medium', 'low'].map(k => `<span class="s-${k}" style="flex:${sev(r, k)}"></span>`).join('');
+    return `<a href="#report-${esc(r.id)}" style="height:${Math.max(2, (t / max) * 100)}%" aria-label="${esc(r.figmaFile)}, ${t} differences">${parts}<b>${t}</b><small>${day(r.createdAt)}</small></a>`;
+  };
+
+  $('dash').innerHTML = `${connect}
+    <div class="stats">
+      <div class="card stat lead-stat"><p>Audits saved</p><b>${list.length}</b><small>${sum('steps')} screens checked</small></div>
+      <div class="card stat"><p>Differences found</p><b>${sum('totalIssues')}</b><small>${sum('clicks')} clicks tested</small></div>
+      <div class="card stat"><p>Average design match</p><b>${avg == null ? '—' : `${avg}<small>%</small>`}</b><small>${scored.length ? `Best ${Math.max(...scored)}% · lowest ${Math.min(...scored)}%` : 'No frame matches yet'}</small></div>
+      <div class="card stat"><p>High priority</p><b>${high}</b><small>Fix these first</small></div>
+    </div>
+    <div class="duo">
+      <div class="card panel">
+        <div class="panel-head"><h2>Differences per audit</h2>
+          <div class="legend"><span><i class="s-high"></i>High</span><span><i class="s-medium"></i>Medium</span><span><i class="s-low"></i>Low</span></div></div>
+        <div class="chart stacked">${last.map(bar).join('')}</div>
+      </div>
+      <div class="card panel latest">
+        <div class="panel-head"><h2>Latest audit</h2><span class="pill">${day(latest.createdAt)}</span></div>
+        <div class="ring">${big.svg}<div class="ring-label"><b>${ls.score == null ? '—' : `${ls.score}<small>%</small>`}</b><span class="ring-cap">Design match</span></div></div>
+        <div><h3>${esc(latest.figmaFile || 'Untitled Figma file')}</h3><p class="muted">${esc(host(latest.testUrl))} · ${ls.steps} screens · ${ls.totalIssues} differences</p></div>
+        <div class="sev-pills">${['high', 'medium', 'low'].map(k => `<span class="sev-pill ${k}"><i class="dot"></i><b>${sev(latest, k)}</b> ${SEV_LABEL[k]}</span>`).join('')}</div>
+        <div class="btn-pair"><a class="btn primary" href="#report-${esc(latest.id)}">Open report</a><a class="btn secondary" href="/api/reports/${encodeURIComponent(latest.id)}/xlsx" download>Excel</a></div>
+      </div>
+    </div>
+    <div class="duo even">
+      <div class="card panel">
+        <div class="panel-head"><h2>Top problem areas</h2><span class="pill">All audits</span></div>
+        <div class="hbars">${top.map(([c, n], i) => `<div><span>${esc(c)}</span><u style="width:${(n / topMax) * 100}%"${i > 1 ? ' class="soft"' : ''}></u><b>${n}</b></div>`).join('') || '<p class="muted">No differences recorded yet.</p>'}</div>
+      </div>
+      <div class="card panel">
+        <div class="panel-head"><h2>Sites tested</h2><span class="pill">${siteRows.length}</span></div>
+        <div class="sites">${siteRows.map(x => `<a href="#report-${esc(x.last.id)}"><span class="site-ico">${esc(x.h.slice(0, 1).toUpperCase())}</span><div><b>${esc(x.h)}</b><small>${x.n} audit${x.n === 1 ? '' : 's'} · last ${day(x.last.createdAt)}</small></div>${scorePill(x.a)}</a>`).join('')}</div>
+      </div>
+    </div>
+    <div class="card panel">
+      <div class="panel-head"><h2>Recent audits</h2><a class="link" href="#reports">View all</a></div>
+      <div class="rows">${list.slice(0, 5).map(reportRow).join('')}</div>
+    </div>`;
+}
+
+function renderReportList() {
+  $('reportList').innerHTML = reportsList.length
+    ? `<div class="rows">${reportsList.map(reportRow).join('')}</div><p id="noMatch" class="empty-list" hidden>No reports match this search.</p>`
+    : '<div class="empty"><h2>No reports yet</h2><p>Finished audits appear here.</p><a class="btn primary" href="#new">Start a new audit</a></div>';
+  filterReports();
+}
+function filterReports() {
+  const q = $('reportSearch').value.toLowerCase().trim();
+  let n = 0;
+  document.querySelectorAll('#reportList .row').forEach(r => { r.hidden = !r.dataset.search.includes(q); if (!r.hidden) n++; });
+  if ($('noMatch')) $('noMatch').hidden = n > 0;
+}
+$('reportSearch').addEventListener('input', filterReports);
+
+// ---------- Landing ----------
+const LP_SECTIONS = ['features', 'workflow', 'exports', 'faq'];
+const LP_BUGS = [
+  ['spacing', 'Spacing', 'The gap above the revenue figure is 32 px instead of 12 px.'],
+  ['type', 'Typography', 'The revenue figure renders at 24 px. Figma has 32 px.'],
+  ['color', 'Colour', 'Positive growth uses the warning colours instead of green.'],
+  ['keys', 'Keyboard', 'The date range dialog stays open when Escape is pressed.'],
+];
+function lpPick(i) {
+  document.querySelectorAll('#lpProps button, #lpIssues button').forEach(b => b.setAttribute('aria-pressed', false));
+  document.querySelectorAll('#lpProps button')[i].setAttribute('aria-pressed', true);
+  document.querySelectorAll('#lpIssues button')[i].setAttribute('aria-pressed', true);
+  $('lpCmp').dataset.bug = LP_BUGS[i][0];
+  $('lpType').textContent = LP_BUGS[i][1];
+  $('lpText').textContent = LP_BUGS[i][2];
+}
+document.querySelectorAll('#lpProps button').forEach((btn, i) => btn.addEventListener('click', () => lpPick(i)));
+document.querySelectorAll('#lpIssues button').forEach((btn, i) => btn.addEventListener('click', () => lpPick(i)));
+$('lpBars').innerHTML = [['Spacing and layout', 8], ['Links and errors', 5], ['Popups and modals', 4], ['Text content', 4], ['Weight and line height', 3], ['Colours', 3], ['Font family', 2], ['Font size', 1]]
+  .map(([n, c]) => `<div><span>${n}</span><u style="width:${(c / 8) * 100}%"></u><b>${c}</b></div>`).join('');
+
+function renderLandingFacts() {
+  if (!reportsList.length) return;
+  const diffs = reportsList.reduce((n, r) => n + (r.summary.totalIssues || 0), 0);
+  $('lpFacts').innerHTML = `On this machine: <b>${reportsList.length}</b> audits · <b>${diffs}</b> differences found · last audit <b>${day(reportsList[0].createdAt)}</b>`;
+}
+
+function showLanding(section) {
+  $('shell').hidden = true;
+  $('landing').hidden = false;
+  document.title = 'LayoutPatrol · Design QA';
+  if (section) requestAnimationFrame(() => $(section).scrollIntoView());
+  else window.scrollTo({ top: 0 });
+}
+
+// ---------- Routing ----------
+async function route() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (!h || h === 'home') return showLanding();
+  if (LP_SECTIONS.includes(h)) return showLanding(h);
+  if (h.startsWith('report-')) {
+    const id = h.slice(7);
+    if (state.id === id && state.report) return showView('report');
+    try { renderReport(id, await api(`/api/reports/${encodeURIComponent(id)}`)); } catch { location.hash = 'reports'; }
+    return;
+  }
+  if (h === 'new') { showView('setup'); return wizGo(wiz.step); }
+  if (h === 'reports') return showView('reports');
+  if (h === 'run' && runStarted) return showView('run');
+  if (h !== 'dashboard') history.replaceState(null, '', '#dashboard');
+  renderDashboard();
+  showView('dashboard');
+}
+addEventListener('hashchange', route);
+
+route();
+wizGo(1);
 loadFigmaStatus();
 loadRecent();
