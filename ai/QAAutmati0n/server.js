@@ -2,8 +2,11 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const express = require('express');
-const { getMe, parseFigmaUrl } = require('./src/figma');
+const { getMe, parseFigmaUrl, previewDesign } = require('./src/figma');
+const { chromium } = require('playwright');
+const { login, validSelectors } = require('./src/agent');
 const { runAudit } = require('./src/audit');
+const { writeWorkbook } = require('./src/excel');
 const { normalizeChecks } = require('./src/compare');
 
 try { process.loadEnvFile(); } catch { /* .env is optional */ }
@@ -97,6 +100,78 @@ app.get('/auth/figma/callback', async (req, res) => {
   } catch (err) {
     console.error('Figma OAuth failed:', err.message);
     res.redirect('/?figma=error');
+  }
+});
+
+// ---------- Setup previews ----------
+app.post('/api/figma/preview', async (req, res) => {
+  if (!req.session.figma) return res.status(401).json({ error: 'Connect Figma first' });
+  try {
+    res.json(await previewDesign(String(req.body?.figmaUrl || ''), req.session.figma.auth));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// One screenshot of the testing link, so the user can see the start page (usually the login screen) before the audit.
+let previewBusy = false;
+app.post('/api/site/preview', async (req, res) => {
+  req.setTimeout?.(120000);
+  const url = String(req.body?.url || '');
+  if (!isHttpUrl(url)) return res.status(400).json({ error: 'Testing link must start with http:// or https://' });
+  if (previewBusy) return res.status(429).json({ error: 'A preview is already loading. Try again in a moment.' });
+  previewBusy = true;
+  const mobile = req.body?.device === 'mobile';
+  const width = mobile ? Math.min(Math.max(Number(req.body?.width) || 390, 320), 600) : Math.min(Math.max(Number(req.body?.width) || 1440, 800), 1920);
+  let browser;
+  try {
+    browser = await chromium.launch();
+    const context = await browser.newContext({ viewport: { width, height: mobile ? 844 : 900 }, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1 });
+    const page = await context.newPage();
+    const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+    const loginForm = await page.evaluate(() => {
+      const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+      const any = sel => [...document.querySelectorAll(sel)].some(shown);
+      return {
+        email: any('input[type=email], input[name*="email" i], input[id*="email" i], input[autocomplete=username], input[name*="user" i]'),
+        password: any('input[type=password]'),
+      };
+    });
+    const snap = async () => {
+      const height = Math.min(await page.evaluate(() => document.documentElement.scrollHeight), 2400);
+      const shot = await page.screenshot({ type: 'jpeg', quality: 72, clip: { x: 0, y: 0, width, height: Math.max(height, 400) } });
+      return { image: `data:image/jpeg;base64,${shot.toString('base64')}`, title: await page.title(), url: page.url() };
+    };
+    const start = await snap();
+    const result = { ...start, finalUrl: start.url, status: response?.status() ?? null, width, login: loginForm };
+
+    // "Try login": sign in with the same code the audit uses, and show the screen it lands on.
+    const s = req.body?.signIn;
+    if (s) {
+      const steps = [];
+      const log = (msg, level = 'info') => steps.push({ msg: String(msg), level });
+      const opts = {
+        email: String(s.email || ''),
+        password: String(s.password || ''),
+        loginFlow: ['two-step', 'auto', 'one-step'].includes(s.loginFlow) ? s.loginFlow : 'two-step',
+        selectors: await validSelectors(page, s.selectors || {}, log),
+      };
+      try {
+        if (!opts.email || !opts.password) throw new Error('Add the login email and password first.');
+        await login(page, opts, log);
+        result.after = { ok: true, ...(await snap()) };
+      } catch (err) {
+        result.after = { ok: false, error: err.message, ...(await snap().catch(() => ({}))) };
+      }
+      result.after.steps = steps;
+    }
+    res.json(result);
+  } catch (err) {
+    res.status(502).json({ error: `Could not open the page: ${err.message.split('\n')[0]}` });
+  } finally {
+    previewBusy = false;
+    await browser?.close().catch(() => {});
   }
 });
 
@@ -201,6 +276,21 @@ app.get('/api/reports/:id', (req, res) => {
   const file = path.join(REPORTS_DIR, path.basename(req.params.id), 'report.json');
   if (!fs.existsSync(file)) return res.status(404).json({ error: 'Report not found' });
   res.type('json').send(fs.readFileSync(file, 'utf8'));
+});
+
+// Excel workbook for a report. Older reports were saved before Excel export existed, so build it on first request.
+app.get('/api/reports/:id/xlsx', async (req, res) => {
+  const id = path.basename(req.params.id);
+  const dir = path.join(REPORTS_DIR, id);
+  const json = path.join(dir, 'report.json');
+  if (!fs.existsSync(json)) return res.status(404).json({ error: 'Report not found' });
+  const file = path.join(dir, 'report.xlsx');
+  try {
+    if (!fs.existsSync(file)) await writeWorkbook(JSON.parse(fs.readFileSync(json, 'utf8')), file);
+    res.download(file, `layoutpatrol-${id}.xlsx`);
+  } catch (err) {
+    res.status(500).json({ error: `Could not create the Excel file: ${err.message}` });
+  }
 });
 
 app.listen(PORT, HOST, () => {

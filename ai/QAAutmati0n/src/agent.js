@@ -695,4 +695,5 @@ async function runAgent(opts, outDir, log) {
   }
 }
 
-module.exports = { runAgent };
+// login and validSelectors are also used by the setup wizard's "Try login" preview (server.js).
+module.exports = { runAgent, login, validSelectors };
