@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./canapply.db"
     admin_token: str = "dev-admin-token"
     cron_token: str = "dev-cron-token"
+    # Read-only login for demos: can open every page, cannot send, approve or change anything. Empty = off.
+    viewer_token: str = ""
     frontend_origin: str = "http://localhost:3000"
 
     # AI (any OpenAI-compatible API; default is Google Gemini's free tier)

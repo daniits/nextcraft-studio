@@ -61,8 +61,8 @@ function Login({ onDone }: { onDone: () => void }) {
           <div className="md:hidden"><Logo /></div>
           <p className="eyebrow mt-6 md:mt-0">Dashboard</p>
           <h1 className="mt-2 font-display text-2xl font-bold text-white">Welcome back</h1>
-          <p className="mt-1 text-sm text-slate-400">Sign in with your admin token to open your pipeline.</p>
-          <label className="label mt-8">Admin token</label>
+          <p className="mt-1 text-sm text-slate-400">Sign in with your admin token, or a read-only viewer key, to open the pipeline.</p>
+          <label className="label mt-8">Admin token or viewer key</label>
           <input className="input py-2.5" type="password" placeholder="••••••••••••" value={token} onChange={(e) => setT(e.target.value)} autoFocus />
           {err && <p className="mt-3 rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">{err}</p>}
           <button className="btn-primary mt-6 w-full py-2.5" disabled={busy || !token}>
@@ -90,13 +90,13 @@ export function Backdrop() {
   );
 }
 
-function Sidebar({ path, onSignOut, onNavigate }: { path: string; onSignOut: () => void; onNavigate?: () => void }) {
+function Sidebar({ path, onSignOut, onNavigate, viewer }: { path: string; onSignOut: () => void; onNavigate?: () => void; viewer: boolean }) {
   return (
     <div className="flex h-full flex-col">
       <Link href="/" className="px-2" onClick={onNavigate}><Logo /></Link>
       <p className="mt-8 px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">Workspace</p>
       <nav className="mt-2 space-y-1">
-        {NAV.map(({ href, label, icon: Icon }) => {
+        {NAV.filter((n) => !(viewer && n.href === "/settings")).map(({ href, label, icon: Icon }) => {
           const active = path === href || path.startsWith(href + "/");
           return (
             <Link
@@ -117,8 +117,10 @@ function Sidebar({ path, onSignOut, onNavigate }: { path: string; onSignOut: () 
 
       <div className="mt-auto space-y-3">
         <div className="ring-gradient rounded-2xl bg-gradient-to-br from-brand-500/15 to-mint-500/10 p-4">
-          <p className="font-display text-sm font-semibold text-white">You stay in control</p>
-          <p className="mt-1 text-xs leading-relaxed text-slate-400">Nothing is emailed until you approve it.</p>
+          <p className="font-display text-sm font-semibold text-white">{viewer ? "Read-only demo" : "You stay in control"}</p>
+          <p className="mt-1 text-xs leading-relaxed text-slate-400">
+            {viewer ? "You can look around everything. Nothing can be sent or changed." : "Nothing is emailed until you approve it."}
+          </p>
         </div>
         <button onClick={onSignOut} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-slate-400 transition hover:bg-white/[0.04] hover:text-slate-100">
           <IconLogout className="h-[18px] w-[18px] text-slate-500" /> Sign out
@@ -131,8 +133,13 @@ function Sidebar({ path, onSignOut, onNavigate }: { path: string; onSignOut: () 
 export default function Shell({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState<"checking" | "in" | "out">("checking");
   const [menu, setMenu] = useState(false);
+  const [viewer, setViewer] = useState(false);
   const path = usePathname();
   useEffect(() => setReady(getToken() ? "in" : "out"), []);
+  useEffect(() => {
+    if (ready !== "in") return;
+    api<{ role: string }>("/api/whoami").then((r) => setViewer(r.role === "viewer")).catch(() => setViewer(false));
+  }, [ready]);
   useEffect(() => setMenu(false), [path]);
 
   if (ready === "checking") return null;
@@ -149,7 +156,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-white/[0.06] bg-ink-950/80 px-4 py-6 backdrop-blur-xl lg:block">
-        <Sidebar path={path} onSignOut={signOut} />
+        <Sidebar path={path} onSignOut={signOut} viewer={viewer} />
       </aside>
 
       {/* Mobile top bar + drawer */}
@@ -162,12 +169,17 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setMenu(false)} />
           <aside className="absolute inset-y-0 left-0 w-72 border-r border-white/[0.08] bg-ink-950 px-4 py-6">
             <button className="absolute right-3 top-5 p-2 text-slate-400" onClick={() => setMenu(false)} aria-label="Close menu"><IconX className="h-5 w-5" /></button>
-            <Sidebar path={path} onSignOut={signOut} onNavigate={() => setMenu(false)} />
+            <Sidebar path={path} onSignOut={signOut} onNavigate={() => setMenu(false)} viewer={viewer} />
           </aside>
         </div>
       )}
 
       <main className="relative z-10 lg:pl-64">
+        {viewer && (
+          <div className="border-b border-amber-300/20 bg-amber-400/10 px-4 py-2 text-center text-xs font-medium text-amber-100 sm:px-8">
+            Read-only demo: you can open every page, but nothing can be sent, approved or changed.
+          </div>
+        )}
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-8 lg:py-10">{children}</div>
       </main>
     </div>
