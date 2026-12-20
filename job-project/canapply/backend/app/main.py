@@ -97,7 +97,8 @@ def _token(authorization: str | None) -> str:
 
 
 def _is_viewer(token: str) -> bool:
-    return bool(settings.viewer_token) and token == settings.viewer_token
+    # The admin token always wins, even if VIEWER_TOKEN was set to the same value by mistake.
+    return bool(settings.viewer_token) and token == settings.viewer_token and token != settings.admin_token
 
 
 def require_admin(authorization: str | None = Header(default=None)) -> None:
