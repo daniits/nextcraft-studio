@@ -449,3 +449,11 @@ def test_viewer_token_can_look_but_not_change_anything():
         assert client.post("/api/tasks/collect", headers=V).status_code == 403
         assert client.post("/api/tasks/send", headers=V).status_code == 403
         assert client.get("/api/stats", headers={"Authorization": "Bearer nope"}).status_code == 401
+
+
+def test_admin_still_works_if_viewer_token_equals_admin_token(monkeypatch):
+    from app import main
+    monkeypatch.setattr(main.settings, "viewer_token", "t-admin")
+    with TestClient(app) as client:
+        assert client.get("/api/whoami", headers=A).json() == {"role": "admin"}
+        assert client.get("/api/settings/email", headers=A).status_code == 200
