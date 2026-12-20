@@ -96,13 +96,33 @@ def _token(authorization: str | None) -> str:
     return authorization.split(" ", 1)[1].strip()
 
 
+def _is_viewer(token: str) -> bool:
+    return bool(settings.viewer_token) and token == settings.viewer_token
+
+
 def require_admin(authorization: str | None = Header(default=None)) -> None:
-    if _token(authorization) != settings.admin_token:
+    token = _token(authorization)
+    if _is_viewer(token):
+        raise HTTPException(403, "This is a read-only login, so nothing can be sent or changed.")
+    if token != settings.admin_token:
         raise HTTPException(401, "Wrong token")
 
 
+def require_viewer(authorization: str | None = Header(default=None)) -> str:
+    """Admin or the read-only viewer token. Returns the role."""
+    token = _token(authorization)
+    if token == settings.admin_token:
+        return "admin"
+    if _is_viewer(token):
+        return "viewer"
+    raise HTTPException(401, "Wrong token")
+
+
 def require_cron(authorization: str | None = Header(default=None)) -> None:
-    if _token(authorization) not in {settings.cron_token, settings.admin_token}:
+    token = _token(authorization)
+    if _is_viewer(token):
+        raise HTTPException(403, "This is a read-only login, so nothing can be sent or changed.")
+    if token not in {settings.cron_token, settings.admin_token}:
         raise HTTPException(401, "Wrong token")
 
 
@@ -299,7 +319,7 @@ def _count(db: Session, stmt) -> int:
     return db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
 
 
-@app.get("/api/jobs", dependencies=[Depends(require_admin)])
+@app.get("/api/jobs", dependencies=[Depends(require_viewer)])
 def list_jobs(
     f: JobFilters = Depends(),
     db: Session = Depends(get_db),
@@ -314,7 +334,7 @@ def list_jobs(
     return {"total": _count(db, stmt), "items": [JobOut.model_validate(r) for r in rows]}
 
 
-@app.get("/api/jobs/facets", dependencies=[Depends(require_admin)])
+@app.get("/api/jobs/facets", dependencies=[Depends(require_viewer)])
 def job_facets(f: JobFilters = Depends(), db: Session = Depends(get_db)) -> dict:
     """How many jobs each filter option would show, given the other filters."""
     def grouped(col, skip: str) -> dict:
@@ -334,7 +354,7 @@ def job_facets(f: JobFilters = Depends(), db: Session = Depends(get_db)) -> dict
             "days": days}
 
 
-@app.get("/api/jobs/{job_id}", response_model=JobDetail, dependencies=[Depends(require_admin)])
+@app.get("/api/jobs/{job_id}", response_model=JobDetail, dependencies=[Depends(require_viewer)])
 def get_job(job_id: int, db: Session = Depends(get_db)):
     job = db.get(Job, job_id)
     if not job:
@@ -390,7 +410,7 @@ def _application(job: Job, drafts: list[Draft]) -> dict:
     }
 
 
-@app.get("/api/applications", dependencies=[Depends(require_admin)])
+@app.get("/api/applications", dependencies=[Depends(require_viewer)])
 def list_applications(db: Session = Depends(get_db)) -> dict:
     with_drafts = select(Draft.job_id).where(Draft.job_id.is_not(None), Draft.status != "cancelled")
     jobs = db.scalars(select(Job).where(or_(Job.status.in_(["saved", "drafted", "applied"]), Job.outcome != "",
@@ -460,7 +480,7 @@ def _draft_out(db: Session, d: Draft) -> DraftOut:
     return out
 
 
-@app.get("/api/drafts", dependencies=[Depends(require_admin)])
+@app.get("/api/drafts", dependencies=[Depends(require_viewer)])
 def list_drafts(status: str | None = None, db: Session = Depends(get_db)) -> list[DraftOut]:
     stmt = select(Draft)
     if status and status != "all":
@@ -511,9 +531,17 @@ def send_now(draft_id: int, db: Session = Depends(get_db)) -> dict:
     return {"result": result, "draft": _draft_out(db, d)}
 
 
-@app.get("/api/profile", response_model=ProfileIO, dependencies=[Depends(require_admin)])
-def get_profile(db: Session = Depends(get_db)):
-    return tasks.get_profile(db)
+@app.get("/api/whoami")
+def whoami(role: str = Depends(require_viewer)) -> dict:
+    return {"role": role}
+
+
+@app.get("/api/profile", response_model=ProfileIO)
+def get_profile(db: Session = Depends(get_db), role: str = Depends(require_viewer)):
+    p = ProfileIO.model_validate(tasks.get_profile(db))
+    if role == "viewer":
+        p.email = ""  # the viewer sees skills and facts, not the owner's address
+    return p
 
 
 @app.put("/api/profile", response_model=ProfileIO, dependencies=[Depends(require_admin)])
@@ -617,7 +645,7 @@ def test_email_settings(db: Session = Depends(get_db)) -> dict:
     return {"ok": True, "sent_to": to}
 
 
-@app.get("/api/stats", dependencies=[Depends(require_admin)])
+@app.get("/api/stats", dependencies=[Depends(require_viewer)])
 def stats(db: Session = Depends(get_db)) -> dict:
     jobs = dict(db.execute(select(Job.status, func.count()).group_by(Job.status)).all())
     elig = dict(db.execute(select(Job.eligibility, func.count()).group_by(Job.eligibility)).all())

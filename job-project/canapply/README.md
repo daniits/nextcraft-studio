@@ -56,6 +56,7 @@ render.com → New → **Blueprint** → pick the repo (it reads `render.yaml`).
 - `JOOBLE_API_KEY`: optional
 
 `ADMIN_TOKEN` and `CRON_TOKEN` are generated for you: copy both from the service's Environment tab.
+To give someone a read-only look at the dashboard (a demo or a partner), add `VIEWER_TOKEN` with any long random value and send them that. They can open every page but cannot send, approve or change anything, and never see your email settings. Change or delete it to end their access.
 Check `https://<your-service>.onrender.com/health` shows `{"ok":true}`.
 
 ### 4. Dashboard: Vercel

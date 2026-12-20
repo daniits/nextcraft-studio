@@ -4,6 +4,7 @@ import tempfile
 os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.mkdtemp(), "test.db")
 os.environ["ADMIN_TOKEN"] = "t-admin"
 os.environ["CRON_TOKEN"] = "t-cron"
+os.environ["VIEWER_TOKEN"] = "t-viewer"
 os.environ["AI_API_KEY"] = ""
 os.environ["SMTP_USER"] = "me@example.org"
 os.environ["SMTP_PASSWORD"] = "x"
@@ -430,3 +431,21 @@ def test_prune_keeps_jobs_you_touched():
     left = sorted(j.source_id for j in db.query(Job).filter(Job.source == "test-prune"))
     assert left == ["2", "3", "fresh"]
     db.close()
+
+
+def test_viewer_token_can_look_but_not_change_anything():
+    V = {"Authorization": "Bearer t-viewer"}
+    with TestClient(app) as client:
+        assert client.get("/api/whoami", headers=V).json() == {"role": "viewer"}
+        assert client.get("/api/whoami", headers=A).json() == {"role": "admin"}
+        for path in ["/api/stats", "/api/jobs", "/api/jobs/facets", "/api/applications", "/api/drafts", "/api/profile"]:
+            assert client.get(path, headers=V).status_code == 200, path
+        assert client.get("/api/profile", headers=V).json()["email"] == ""
+        # every write and the email settings stay with the admin
+        assert client.get("/api/settings/email", headers=V).status_code == 403
+        assert client.put("/api/profile", headers=V, json={}).status_code == 403
+        assert client.post("/api/drafts/1/send-now", headers=V).status_code == 403
+        assert client.patch("/api/drafts/1", headers=V, json={"status": "approved"}).status_code == 403
+        assert client.post("/api/tasks/collect", headers=V).status_code == 403
+        assert client.post("/api/tasks/send", headers=V).status_code == 403
+        assert client.get("/api/stats", headers={"Authorization": "Bearer nope"}).status_code == 401
