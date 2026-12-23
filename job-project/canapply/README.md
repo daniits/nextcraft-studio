@@ -10,11 +10,15 @@ and schedule each email; it then goes out from your own Gmail at that time.
 - **.github/workflows/cron.yml**: daily job collection, email sending every 10 minutes, follow-up drafts
 
 Job sources: Hacker News "Who is hiring?", Remotive, Remote OK, Himalayas, Jobicy, We Work Remotely, Working Nomads,
-Arbeitnow, Workable's job search, DMtheFounder, and the public Greenhouse / Lever / Ashby boards of 37 companies (Gulf: Careem, Tamara, Ziina, Lean, Rain;
-Pakistan teams: Motive, Turing, Toptal; remote-first: GitLab, Vercel, Supabase, n8n…; add more with `EXTRA_BOARDS`).
+Arbeitnow, Workable's job search, DMtheFounder, and the public Greenhouse / Lever / Ashby / SmartRecruiters boards of 40 companies (Gulf: Careem, Tamara, Ziina, Lean, Rain;
+Delivery Hero's Pakistan and Gulf roles; Pakistan teams: Motive, Turing, Toptal; remote-first: GitLab, Vercel, Supabase, n8n…; add more with `EXTRA_BOARDS`).
+**JobSpy** (on by default, `JOBSPY_SITES`) searches Indeed (Lahore, Karachi, Islamabad, Dubai, Abu Dhabi, Riyadh, Doha, remote),
+LinkedIn (Pakistan, UAE, Saudi Arabia, worldwide remote) and Bayt. It reads the boards' own search pages, not an official API:
+for your own dashboard only, never in the public feed. LinkedIn blocks an IP after about 100 requests, so it stops at the
+first empty answer and tries again next time; `JOBSPY_PROXIES` helps.
 Optional, with a free key: Jooble (Gulf, Pakistan and 60+ countries) and Adzuna (UK, US, Europe, India). `FREEHIRE=true` adds freehire.me
 (LinkedIn, Bayt and NaukriGulf listings) for your own dashboard only: its free API does not allow use in a product for
-other people, and the public feed never includes it. Only public APIs and feeds are used. Remote OK requires a link back to the original post, which every job keeps.
+other people, and the public feed never includes it. Apart from JobSpy, only public APIs and feeds are used. Remote OK requires a link back to the original post, which every job keeps.
 
 ## Run locally
 

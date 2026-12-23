@@ -184,7 +184,7 @@ export default function DashboardPage() {
           </button>
           <button className="btn-primary" disabled={!!busy} onClick={() => run("/api/tasks/collect")}>
             <IconRefresh className={`h-4 w-4 ${busy.includes("collect") ? "animate-spin" : ""}`} />
-            {busy.includes("collect") ? "Collecting… (about a minute)" : "Collect new jobs"}
+            {busy.includes("collect") ? "Collecting… (a few minutes)" : "Collect new jobs"}
           </button>
         </div>
       </div>

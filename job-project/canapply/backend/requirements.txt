@@ -7,4 +7,5 @@ pydantic-settings==2.6.*
 python-multipart==0.0.*
 pypdf==5.*
 cryptography>=43
+python-jobspy==1.5.*   # LinkedIn, Indeed, Glassdoor, Bayt (JOBSPY_SITES)
 pytest==8.*

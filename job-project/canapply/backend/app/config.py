@@ -42,7 +42,18 @@ class Settings(BaseSettings):
     # freehire.me (LinkedIn, Bayt, NaukriGulf and more). Free for personal, non-commercial use only: turn it on for your
     # own dashboard, not when other people use this app, unless you have their API plan.
     freehire: bool = False
-    # Extra company career boards to watch, comma separated, e.g. "greenhouse:vercel,ashby:linear,lever:toptal"
+    # JobSpy (python-jobspy): searches LinkedIn, Indeed, Glassdoor and Bayt. It reads the boards' own search pages,
+    # not an official API, and their terms do not allow republishing: personal use only, /api/feed never shares them.
+    # Boards to search, comma separated (indeed, linkedin, bayt, glassdoor); empty turns JobSpy off.
+    jobspy_sites: str = "indeed,linkedin,bayt"
+    # Search terms; every term is searched in Lahore, Karachi, Islamabad, the Gulf and remote (LinkedIn and Bayt use the first two).
+    jobspy_terms: str = "software engineer,full stack developer,react developer,frontend developer"
+    # LinkedIn blocks one IP after roughly 100 requests, and each job with its description is one request.
+    jobspy_linkedin_results: int = 25
+    # Optional proxies for JobSpy, comma separated ("user:pass@host:port"); they help most with LinkedIn.
+    jobspy_proxies: str = ""
+    # Extra company career boards to watch, comma separated, e.g. "greenhouse:vercel,ashby:linear,lever:toptal,
+    # smartrecruiters:DeliveryHero" (SmartRecruiters ids are case sensitive)
     extra_boards: str = ""
 
     max_job_age_days: int = 21

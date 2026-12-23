@@ -503,3 +503,86 @@ def test_freehire_is_off_by_default_and_never_in_the_public_feed(monkeypatch):
         db.commit()
         db.close()
         assert "Freehire Private" not in client.get("/api/feed").text
+
+
+# ---------- JobSpy (LinkedIn, Indeed, Bayt) and SmartRecruiters ----------
+
+NAN = float("nan")
+
+
+def _jobspy_row(**kw):
+    row = {"id": "in-1", "site": "indeed", "job_url": "https://pk.indeed.com/viewjob?jk=1", "job_url_direct": None,
+           "title": "Full Stack Developer", "company": "Acme", "location": "Lahore, PPB, Pakistan",
+           "date_posted": "2026-12-22", "is_remote": False, "min_amount": NAN, "max_amount": NAN, "currency": NAN,
+           "interval": NAN, "emails": None, "description": "React, Node.js and PostgreSQL"}
+    row.update(kw)
+    return row
+
+
+def test_parse_jobspy_reads_a_pandas_row():
+    from app.collectors import parse_jobspy
+    job = parse_jobspy(_jobspy_row())
+    assert (job.source, job.source_id, job.salary, job.apply_url) == ("indeed", "in-1", "", "")
+    assert job.posted_at.year == 2026 and eligibility.check(job.title, job.location, job.description)[0] == "open"
+    job = parse_jobspy(_jobspy_row(site="linkedin", id="li-2", is_remote=True, location="", min_amount=3000.0,
+                                   max_amount=4500.0, currency="USD", interval="monthly", emails=["hr@acme.example"]))
+    assert job.location == "Remote" and job.remote and job.salary == "USD 3,000–4,500 / monthly"
+    assert job.contact_email == "hr@acme.example"
+    assert parse_jobspy(_jobspy_row(site="zip_recruiter")) is None  # only the boards we chose
+
+
+def test_collect_jobspy_dedupes_and_stops_linkedin_once_blocked(monkeypatch):
+    from app import collectors
+
+    class DF:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def to_dict(self, orient):
+            return self.rows
+
+    calls = []
+
+    def fake_scrape(site_name, **kw):
+        site = site_name[0]
+        calls.append(site)
+        if site == "linkedin":
+            return DF([])  # a blocked IP gets nothing back
+        if site == "indeed" and kw["search_term"] == "react developer" and kw["location"] == "Lahore":
+            return DF([_jobspy_row(), _jobspy_row(id="in-2", title="Sales Manager")])
+        return DF([_jobspy_row(site="bayt", id="bayt-9")])  # same title and company as the Indeed post
+
+    monkeypatch.setattr(collectors.get_settings(), "jobspy_sites", "indeed,linkedin,bayt")
+    monkeypatch.setattr(collectors.get_settings(), "jobspy_terms", "react developer,full stack developer")
+    jobs = collectors.collect_jobspy(scrape=fake_scrape, pause=0)
+    assert [(j.source, j.source_id) for j in jobs] == [("indeed", "in-1")]  # no sales job, no Bayt duplicate
+    assert calls.count("linkedin") == 1  # stopped after the first empty answer
+    monkeypatch.setattr(collectors.get_settings(), "jobspy_sites", "")
+    assert collectors.collect_jobspy(scrape=fake_scrape) == []
+
+
+def test_jobspy_jobs_never_reach_the_public_feed(monkeypatch):
+    from app import main
+    from app.db import utcnow
+    monkeypatch.setattr(main.settings, "feed_sources", "all")
+    with TestClient(app) as client:
+        db = SessionLocal()
+        db.add(Job(source="linkedin", source_id="li-feed", title="Linkedin Private", company="A",
+                   url="https://l.example/1", eligibility="open", posted_at=utcnow()))
+        db.commit()
+        db.close()
+        assert "Linkedin Private" not in client.get("/api/feed").text
+
+
+def test_parse_smartrecruiters():
+    from app.collectors import parse_smartrecruiters
+    job = parse_smartrecruiters({
+        "id": "77", "name": "Senior Backend Engineer ", "releasedDate": "2026-12-20T10:00:00.000Z",
+        "location": {"city": "Karachi", "country": "pk", "remote": False, "hybrid": True,
+                     "fullLocation": "Karachi, , Pakistan"},
+        "postingUrl": "https://jobs.smartrecruiters.com/DeliveryHero/77-x",
+        "jobAd": {"sections": {"jobDescription": {"text": "<p>Build <b>APIs</b></p>"},
+                               "qualifications": {"text": "<ul><li>Go or Node.js</li></ul>"}}},
+    }, "DeliveryHero", "Delivery Hero")
+    assert job.location == "Karachi, Pakistan (hybrid)" and job.title == "Senior Backend Engineer"
+    assert "Build APIs" in job.description and "Node.js" in job.description and job.source_id == "DeliveryHero:77"
