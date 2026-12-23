@@ -12,6 +12,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import ai, crypto, mailer, skills, tasks
+from .collectors import JOBSPY_SOURCES
 from .config import get_settings
 from .db import Draft, Job, RunLog, SessionLocal, get_db, init_db, utcnow
 
@@ -233,7 +234,8 @@ def _feed_rows(db: Session, limit: int) -> list[Job]:
     since = utcnow() - timedelta(days=settings.max_job_age_days)
     stmt = (select(Job)
             .where(Job.eligibility.in_(["open", "visa"]))
-            .where(Job.source != "freehire")  # personal use only, even when FEED_SOURCES is "all"
+            # personal use only, even when FEED_SOURCES is "all": freehire and the boards JobSpy reads (LinkedIn, Indeed...)
+            .where(Job.source.not_in(["freehire", *sorted(JOBSPY_SOURCES)]))
             .where(or_(Job.posted_at >= since, (Job.posted_at.is_(None)) & (Job.collected_at >= since))))
     if "all" not in sources:
         stmt = stmt.where(Job.source.in_(sources))

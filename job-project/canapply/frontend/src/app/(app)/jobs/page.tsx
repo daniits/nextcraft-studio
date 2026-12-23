@@ -125,7 +125,7 @@ export default function JobsPage() {
         </div>
         <button className="btn-primary" onClick={collect} disabled={busy === "collect"}>
           <IconRefresh className={`h-4 w-4 ${busy === "collect" ? "animate-spin" : ""}`} />
-          {busy === "collect" ? "Collecting… (about a minute)" : "Collect new jobs"}
+          {busy === "collect" ? "Collecting… (a few minutes)" : "Collect new jobs"}
         </button>
       </div>
 

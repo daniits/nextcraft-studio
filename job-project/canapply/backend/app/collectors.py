@@ -1,4 +1,5 @@
-"""Job sources. Each collector returns a list of RawJob. Only public APIs that allow this use are called.
+"""Job sources. Each collector returns a list of RawJob. Public APIs and feeds, plus JobSpy (LinkedIn, Indeed, Bayt),
+which reads the boards' search pages and is for personal use only (see collect_jobspy).
 
 RemoteOK asks every app that uses its API to link back to the original post and name Remote OK as
 the source; the dashboard shows the source and links to the original post for every job.
@@ -344,14 +345,18 @@ COMPANY_BOARDS = [
     ("greenhouse", "anthropic", "Anthropic"), ("ashby", "openai", "OpenAI"), ("greenhouse", "cloudflare", "Cloudflare"),
     ("greenhouse", "datadog", "Datadog"), ("greenhouse", "mongodb", "MongoDB"), ("greenhouse", "elastic", "Elastic"),
     ("greenhouse", "stripe", "Stripe"), ("ashby", "plaid", "Plaid"),
+    ("lever", "airalo", "Airalo"), ("ashby", "oyster", "Oyster"),
+    # SmartRecruiters: only Pakistan, Gulf and remote roles are kept (Delivery Hero owns foodpanda and talabat)
+    ("smartrecruiters", "DeliveryHero", "Delivery Hero"),
 ]
+BOARD_KINDS = {"greenhouse", "lever", "ashby", "smartrecruiters"}
 
 
 def _boards() -> list[tuple[str, str, str]]:
     extra = []
     for part in (get_settings().extra_boards or "").split(","):
         kind, _, slug = part.strip().partition(":")
-        if kind in {"greenhouse", "lever", "ashby"} and slug:
+        if kind in BOARD_KINDS and slug:
             extra.append((kind, slug, slug))
     return COMPANY_BOARDS + extra
 
@@ -391,6 +396,47 @@ def parse_ashby(j: dict, slug: str, company: str) -> RawJob:
                   posted_at=_dt(j.get("publishedAt")))
 
 
+def parse_smartrecruiters(j: dict, slug: str, company: str) -> RawJob:
+    loc = j.get("location") or {}
+    where = loc.get("fullLocation") or ", ".join(x for x in (loc.get("city"), loc.get("country", "").upper()) if x)
+    where = re.sub(r"(,\s*)+", ", ", where).strip(", ")
+    mode = "remote" if loc.get("remote") else "hybrid" if loc.get("hybrid") else ""
+    sections = ((j.get("jobAd") or {}).get("sections") or {})
+    desc = "\n".join(strip_html((sections.get(k) or {}).get("text")) for k in ("jobDescription", "qualifications",
+                                                                               "additionalInformation"))
+    return RawJob(source="smartrecruiters", source_id=f"{slug}:{j['id']}", title=(j.get("name") or "").strip(),
+                  company=company, url=j.get("postingUrl") or f"https://jobs.smartrecruiters.com/{slug}/{j['id']}",
+                  apply_url=j.get("applyUrl") or "", location=(where + (f" ({mode})" if mode else ""))[:500],
+                  remote=mode == "remote", description=desc.strip()[:8000], posted_at=_dt(j.get("releasedDate")))
+
+
+# Countries kept from big SmartRecruiters boards: Pakistan and the Gulf (remote roles are kept wherever they are)
+SR_COUNTRIES = {"pk", "ae", "sa", "qa", "kw", "bh", "om"}
+
+
+def collect_smartrecruiters(client: httpx.Client, slug: str, company: str) -> list[RawJob]:
+    out, offset = [], 0
+    while offset < 2000:
+        r = client.get(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings",
+                       params={"limit": 100, "offset": offset})
+        if r.status_code != 200:
+            break
+        data = r.json()
+        page = data.get("content") or []
+        for j in page:
+            loc = j.get("location") or {}
+            if not _is_eng(j.get("name", "")) or ((loc.get("country") or "").lower() not in SR_COUNTRIES
+                                                    and not loc.get("remote")):
+                continue
+            detail = client.get(j["ref"]) if j.get("ref") else None  # the list has no description
+            out.append(parse_smartrecruiters(detail.json() if detail is not None and detail.status_code == 200 else j,
+                                             slug, company))
+        offset += len(page)
+        if not page or offset >= (data.get("totalFound") or 0):
+            break
+    return out
+
+
 def html_unescape(s: str) -> str:
     import html as _html
     return _html.unescape(s)
@@ -408,6 +454,8 @@ def collect_boards(client: httpx.Client) -> list[RawJob]:
                 r = client.get(f"https://api.lever.co/v0/postings/{slug}", params={"mode": "json"})
                 jobs = r.json() if r.status_code == 200 else []
                 parsed = [parse_lever(j, slug, company) for j in jobs if _is_eng(j.get("text", ""))]
+            elif kind == "smartrecruiters":
+                parsed = collect_smartrecruiters(client, slug, company)
             else:
                 r = client.get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}")
                 jobs = r.json().get("jobs", []) if r.status_code == 200 else []
@@ -554,6 +602,130 @@ def collect_freehire(client: httpx.Client) -> list[RawJob]:
     return out
 
 
+# ---------- JobSpy: LinkedIn, Indeed, Glassdoor, Bayt (personal use only) ----------
+# python-jobspy reads the boards' own search pages and apps. It is not an official API: a board can change and break
+# it, LinkedIn blocks an IP after roughly 100 requests, and the boards' terms do not allow republishing. So it is for
+# your own dashboard only, /api/feed never shares these jobs, and JOBSPY_SITES="" turns it off.
+
+JOBSPY_SOURCES = {"indeed", "linkedin", "glassdoor", "bayt"}
+# (location, Indeed country, remote search); Indeed's Pakistan and Gulf sites carry full descriptions
+INDEED_PLACES = [("Lahore", "Pakistan", False), ("Karachi", "Pakistan", False), ("Islamabad", "Pakistan", False),
+                 ("Pakistan", "Pakistan", True), ("Dubai", "United Arab Emirates", False),
+                 ("Abu Dhabi", "United Arab Emirates", False), ("Riyadh", "Saudi Arabia", False),
+                 ("Doha", "Qatar", False), ("", "USA", True)]
+LINKEDIN_PLACES = [("Pakistan", False), ("United Arab Emirates", False), ("Saudi Arabia", False), ("Worldwide", True)]
+GLASSDOOR_PLACES = [("London", "UK"), ("", "USA")]
+BAYT_CITIES = ["dubai", "abu dhabi", "riyadh", "doha"]  # Bayt takes no location, so the city goes in the search
+
+
+def _terms() -> list[str]:
+    return [t.strip() for t in get_settings().jobspy_terms.split(",") if t.strip()]
+
+
+def jobspy_plan(sites: set[str], terms: list[str]) -> list[tuple[str, dict]]:
+    """Every search JobSpy runs, in order: Indeed first (fast, full descriptions), LinkedIn last (slow, blocks)."""
+    s = get_settings()
+    hours = min(s.max_job_age_days, 14) * 24
+    plan: list[tuple[str, dict]] = []
+    if "indeed" in sites:
+        for term in terms:
+            for loc, country, remote in INDEED_PLACES:
+                # Indeed can't combine hours_old with is_remote, so a remote search puts "remote" in the terms
+                plan.append(("indeed", dict(search_term=f"{term} remote" if remote else term, location=loc or None,
+                                            country_indeed=country, results_wanted=50, hours_old=hours)))
+    if "bayt" in sites:
+        for term in terms[:2]:
+            for city in BAYT_CITIES:
+                plan.append(("bayt", dict(search_term=f"{term} {city}", results_wanted=30)))
+    if "glassdoor" in sites:
+        for term in terms[:2]:
+            for loc, country in GLASSDOOR_PLACES:
+                plan.append(("glassdoor", dict(search_term=term, location=loc or None, country_indeed=country,
+                                               results_wanted=30, hours_old=hours)))
+    if "linkedin" in sites:
+        for term in terms[:2]:
+            for loc, remote in LINKEDIN_PLACES:
+                plan.append(("linkedin", dict(search_term=term, location=loc, is_remote=remote,
+                                              results_wanted=s.jobspy_linkedin_results, hours_old=min(hours, 168),
+                                              linkedin_fetch_description=True)))
+    return plan
+
+
+def _clean(v):
+    """JobSpy returns a pandas table: turn its NaN / NaT / None cells into ''."""
+    if v is None:
+        return ""
+    try:
+        if v != v:  # NaN
+            return ""
+    except (TypeError, ValueError):
+        pass
+    return v
+
+
+def parse_jobspy(row: dict) -> RawJob | None:
+    g = {k: _clean(v) for k, v in row.items()}
+    site, title, url = str(g.get("site") or ""), str(g.get("title") or "").strip(), str(g.get("job_url") or "")
+    if site not in JOBSPY_SOURCES or not title or not url:
+        return None
+    remote = g.get("is_remote") is True or str(g.get("is_remote")).lower() == "true"
+    location = str(g.get("location") or "").strip(", ")
+    if remote and "remote" not in location.lower():
+        location = f"{location} (remote)" if location else "Remote"
+    sal = ""
+    if g.get("min_amount"):
+        lo, hi = int(float(g["min_amount"])), int(float(g.get("max_amount") or g["min_amount"]))
+        sal = f"{g.get('currency') or ''} {lo:,}–{hi:,}{' / ' + str(g['interval']) if g.get('interval') else ''}".strip()
+    emails = g.get("emails") or []
+    if isinstance(emails, str):
+        emails = [e.strip() for e in emails.split(",")]
+    desc = str(g.get("description") or "")
+    return RawJob(source=site, source_id=str(g.get("id") or url), title=title[:300], company=str(g.get("company") or ""),
+                  url=url, apply_url=str(g.get("job_url_direct") or ""), location=location[:500] or "Not listed",
+                  remote=remote, salary=sal[:200], description=desc[:8000],
+                  contact_email=next((e for e in emails if e), "") or find_email(desc),
+                  posted_at=_dt(str(g["date_posted"])) if g.get("date_posted") else None)
+
+
+def collect_jobspy(client: httpx.Client | None = None, scrape=None, pause: float = 4.0) -> list[RawJob]:
+    s = get_settings()
+    sites = {x.strip().lower() for x in s.jobspy_sites.split(",") if x.strip()} & JOBSPY_SOURCES
+    if not sites:
+        return []
+    if scrape is None:
+        from jobspy import scrape_jobs as scrape  # heavy (pandas), so only loaded when it is used
+    import time
+    proxies = [p.strip() for p in s.jobspy_proxies.split(",") if p.strip()] or None
+    out, seen, errors, ok, blocked = [], set(), [], 0, set()
+    for site, kw in jobspy_plan(sites, _terms()):
+        if site in blocked:
+            continue
+        try:
+            df = scrape(site_name=[site], proxies=proxies, verbose=0, description_format="markdown", **kw)
+            rows = df.to_dict("records") if df is not None else []
+            ok += 1
+        except Exception as e:  # noqa: BLE001 - one search failing must not stop the others
+            errors.append(f"{site}: {type(e).__name__}: {e}"[:200])
+            rows = []
+        if site == "linkedin":
+            if not rows:  # LinkedIn answers a blocked IP with nothing: stop asking until next time
+                blocked.add(site)
+            time.sleep(pause)
+        for row in rows:
+            job = parse_jobspy(row)
+            if not job or not _is_eng(job.title):
+                continue
+            # The same post is often on Indeed and LinkedIn: keep the first (Indeed, with its description)
+            key = (re.sub(r"\W+", " ", job.title.lower()).strip(), job.company.lower().strip())
+            if (job.source, job.source_id) in seen or key in seen:
+                continue
+            seen.update({(job.source, job.source_id), key})
+            out.append(job)
+    if not ok and errors:
+        raise RuntimeError("; ".join(errors[:3]))
+    return out
+
+
 COLLECTORS = {
     "hn": collect_hn,
     "remotive": collect_remotive,
@@ -569,6 +741,7 @@ COLLECTORS = {
     "workable": collect_workable,
     "dmthefounder": collect_dmthefounder,
     "freehire": collect_freehire,
+    "jobspy": collect_jobspy,  # last: the slowest (LinkedIn)
 }
 
 
