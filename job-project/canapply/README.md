@@ -10,9 +10,11 @@ and schedule each email; it then goes out from your own Gmail at that time.
 - **.github/workflows/cron.yml**: daily job collection, email sending every 10 minutes, follow-up drafts
 
 Job sources: Hacker News "Who is hiring?", Remotive, Remote OK, Himalayas, Jobicy, We Work Remotely, Working Nomads,
-Arbeitnow, and the public Greenhouse / Lever / Ashby boards of 35 companies (Gulf: Careem, Tamara, Ziina, Lean, Rain;
+Arbeitnow, Workable's job search, DMtheFounder, and the public Greenhouse / Lever / Ashby boards of 37 companies (Gulf: Careem, Tamara, Ziina, Lean, Rain;
 Pakistan teams: Motive, Turing, Toptal; remote-first: GitLab, Vercel, Supabase, n8n…; add more with `EXTRA_BOARDS`).
-Optional, with a free key: Jooble (Gulf, Pakistan and 60+ countries) and Adzuna (UK, US, Europe, India). Only public APIs are used. Remote OK requires a link back to the original post, which every job keeps.
+Optional, with a free key: Jooble (Gulf, Pakistan and 60+ countries) and Adzuna (UK, US, Europe, India). `FREEHIRE=true` adds freehire.me
+(LinkedIn, Bayt and NaukriGulf listings) for your own dashboard only: its free API does not allow use in a product for
+other people, and the public feed never includes it. Only public APIs and feeds are used. Remote OK requires a link back to the original post, which every job keeps.
 
 ## Run locally
 

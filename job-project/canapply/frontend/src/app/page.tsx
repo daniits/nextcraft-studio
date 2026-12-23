@@ -8,10 +8,10 @@ import {
 import Logo from "@/components/Logo";
 import type { Eligibility } from "@/lib/api";
 
-const SOURCES = ["Hacker News · Who is hiring?", "Remotive", "Remote OK", "Himalayas", "Jooble"];
+const SOURCES = ["Hacker News · Who is hiring?", "Remotive", "Remote OK", "Himalayas", "Workable", "DMtheFounder", "Jooble"];
 
 const STEPS = [
-  { icon: IconRefresh, title: "Collect", text: "Every day, fresh jobs from five public sources land in one place. No scraping, no duplicates." },
+  { icon: IconRefresh, title: "Collect", text: "Every day, fresh jobs from public job sources land in one place. No scraping, no duplicates." },
   { icon: IconShield, title: "Check", text: "Each post is read for remote regions, visa sponsorship and local-only rules. Unclear? Ask the AI." },
   { icon: IconTarget, title: "Score", text: "Jobs are matched to your skills and ranked by fit, skipping stacks you don’t want to work in." },
   { icon: IconSend, title: "Reach out", text: "The AI drafts an email using only your true facts. You edit, approve and schedule it." },

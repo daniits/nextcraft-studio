@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     jooble_api_key: str = ""   # Gulf, Pakistan, UK, US and 60+ countries
     adzuna_app_id: str = ""    # UK, US, Europe, India, Australia...
     adzuna_app_key: str = ""
+    # freehire.me (LinkedIn, Bayt, NaukriGulf and more). Free for personal, non-commercial use only: turn it on for your
+    # own dashboard, not when other people use this app, unless you have their API plan.
+    freehire: bool = False
     # Extra company career boards to watch, comma separated, e.g. "greenhouse:vercel,ashby:linear,lever:toptal"
     extra_boards: str = ""
 

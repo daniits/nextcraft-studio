@@ -133,15 +133,29 @@ def collect_remoteok(client: httpx.Client) -> list[RawJob]:
 
 # ---------- Himalayas (cursor pagination) ----------
 
-def collect_himalayas(client: httpx.Client, pages: int = 3) -> list[RawJob]:
-    out, cursor = [], None
+HIMALAYAS_SEARCHES = ["full stack", "react", "next.js", "ai engineer", "node.js"]
+
+
+def _himalayas_pages(client: httpx.Client, pages: int):
+    """The newest jobs, then searches limited to jobs open to Pakistan (the newest list is mostly other countries)."""
+    cursor = None
     for _ in range(pages):
-        params = {"limit": 20}
-        if cursor:
-            params["cursor"] = cursor
-        r = client.get("https://himalayas.app/jobs/api", params=params)
+        r = client.get("https://himalayas.app/jobs/api", params={"limit": 20, **({"cursor": cursor} if cursor else {})})
         r.raise_for_status()
         data = r.json()
+        yield data
+        cursor = data.get("nextCursor")
+        if not cursor:
+            break
+    for q in HIMALAYAS_SEARCHES:
+        r = client.get("https://himalayas.app/jobs/api/search", params={"q": q, "country": "PK", "sort": "recent"})
+        if r.status_code == 200:
+            yield r.json()
+
+
+def collect_himalayas(client: httpx.Client, pages: int = 3) -> list[RawJob]:
+    out = []
+    for data in _himalayas_pages(client, pages):
         for j in data.get("jobs", []):
             cats = " ".join((j.get("categories") or []) + (j.get("parentCategories") or [])).lower()
             if not re.search(r"engineer|develop|software|program|data|ai|machine", cats + " " + j.get("title", "").lower()):
@@ -157,9 +171,6 @@ def collect_himalayas(client: httpx.Client, pages: int = 3) -> list[RawJob]:
                 description=strip_html(j.get("description") or j.get("excerpt"))[:8000], remote=True, salary=sal,
                 posted_at=_dt(j.get("pubDate")), location_list=list(locs),
             ))
-        cursor = data.get("nextCursor")
-        if not cursor:
-            break
     return out
 
 
@@ -318,9 +329,10 @@ def collect_workingnomads(client: httpx.Client) -> list[RawJob]:
 COMPANY_BOARDS = [
     # Gulf
     ("greenhouse", "careem", "Careem"), ("greenhouse", "tamara", "Tamara"), ("ashby", "ziina", "Ziina"),
-    ("ashby", "leantech", "Lean Technologies"), ("ashby", "rain", "Rain"),
+    ("ashby", "leantech", "Lean Technologies"), ("ashby", "rain", "Rain"), ("ashby", "qlub", "Qlub"),
     # Pakistan teams / remote talent networks
     ("greenhouse", "gomotive", "Motive"), ("greenhouse", "turing", "Turing"), ("lever", "toptal", "Toptal"),
+    ("ashby", "g2i", "G2i"),
     # Remote-first product companies
     ("greenhouse", "gitlab", "GitLab"), ("greenhouse", "vercel", "Vercel"), ("ashby", "supabase", "Supabase"),
     ("ashby", "posthog", "PostHog"), ("ashby", "zapier", "Zapier"), ("ashby", "n8n", "n8n"), ("ashby", "replit", "Replit"),
@@ -437,6 +449,111 @@ def collect_adzuna(client: httpx.Client) -> list[RawJob]:
     return out
 
 
+# ---------- Workable (public job search; many Pakistan and Gulf companies hire through it) ----------
+
+WORKABLE_SEARCHES = [(q, place) for place in ("Pakistan", "United Arab Emirates", "Saudi Arabia", "Qatar")
+                     for q in ("full stack", "react", "software engineer", "ai engineer")]
+
+
+def parse_workable(j: dict) -> RawJob:
+    loc = j.get("location") or {}
+    place = ", ".join(x for x in (loc.get("city"), loc.get("countryName")) if x)
+    wp = (j.get("workplace") or "").replace("_", "-")
+    desc = "\n".join(strip_html(j.get(k)) for k in ("description", "requirementsSection", "benefitsSection") if j.get(k))
+    return RawJob(source="workable", source_id=str(j["id"]), title=j.get("title", ""),
+                  company=(j.get("company") or {}).get("title", ""), url=j.get("url", ""),
+                  location=(place + (f" ({wp})" if wp else "")).strip(), remote=wp == "remote",
+                  description=desc[:8000], posted_at=_dt(j.get("created")))
+
+
+def collect_workable(client: httpx.Client) -> list[RawJob]:
+    out, seen, failed = [], set(), None
+    for query, place in WORKABLE_SEARCHES:
+        r = client.get("https://jobs.workable.com/api/v1/jobs", params={"query": query, "location": place})
+        if r.status_code != 200:
+            failed = r
+            continue
+        for j in r.json().get("jobs", []):
+            if j["id"] not in seen and _is_eng(j.get("title", "")):
+                seen.add(j["id"])
+                out.append(parse_workable(j))
+    if failed is not None and not out:
+        failed.raise_for_status()  # every search failed: show it in the run log
+    return out
+
+
+# ---------- DMtheFounder (public JSON feed of early-stage startup roles) ----------
+
+def parse_dmthefounder(j: dict) -> RawJob:
+    role, _, company = (j.get("title") or "").rpartition(" at ")
+    text = strip_html(j.get("content_text"))
+    details = text.rpartition("Location:")[2] if "Location:" in text else ""  # "Dubai; Stage: Seed; Salary: $90K"
+    location = re.split(r";\s*(?:Stage|Salary):", details)[0].strip()
+    salary = details.partition("Salary:")[2].strip()
+    return RawJob(source="dmthefounder", source_id=j.get("id") or j["url"], title=role or company, company=company if role else "",
+                  url=j["url"], location=location[:500], remote=bool(re.search(r"\bremote\b", location, re.I)),
+                  description=text[:8000], salary=salary[:200], posted_at=_dt(j.get("date_published")))
+
+
+def collect_dmthefounder(client: httpx.Client) -> list[RawJob]:
+    r = client.get("https://dmthefounder.com/jobs.json")
+    r.raise_for_status()
+    jobs = [parse_dmthefounder(j) for j in r.json().get("items", [])]
+    return [j for j in jobs if _is_eng(j.title) or re.search(r"founder", j.title, re.I)]
+
+
+# ---------- freehire (optional, off by default) ----------
+# Also carries LinkedIn, Bayt and NaukriGulf listings. Its API is free only for personal, non-commercial use: showing
+# or storing the jobs in a product for other people needs their paid API plan. So it stays off until FREEHIRE=true,
+# and /api/feed never shares these jobs.
+
+FREEHIRE_SEARCHES = [({"countries": "pk"}, 4), ({"countries": "ae,sa,qa"}, 4), ({"regions": "global", "work_mode": "remote"}, 1)]
+FREEHIRE_COUNTRIES = {"pk": "Pakistan", "ae": "United Arab Emirates", "sa": "Saudi Arabia", "qa": "Qatar"}
+FREEHIRE_ALREADY_HERE = "himalayas,remotive,remoteok,jobicy,weworkremotely,workingnomads,arbeitnow,workable,adzuna,jooble"
+
+
+def parse_freehire(j: dict) -> RawJob:
+    location = j.get("location") or ""
+    for code in j.get("countries") or []:
+        name = FREEHIRE_COUNTRIES.get(code)
+        if name and name.lower() not in location.lower():
+            location = f"{location}, {name}".strip(", ")
+    if not location and "global" in (j.get("regions") or []):
+        location = "Worldwide"
+    mode = j.get("work_mode") or ""
+    if mode and mode not in location.lower():
+        location = f"{location} ({mode})".strip()
+    e = j.get("enrichment") or {}
+    sal = ""
+    if e.get("salary_min"):
+        sal = f"{e.get('salary_currency') or ''} {e['salary_min']:,}–{e.get('salary_max') or e['salary_min']:,}".strip()
+    return RawJob(source="freehire", source_id=j["public_slug"], title=j.get("title", ""), company=j.get("company", ""),
+                  url=f"https://freehire.me/jobs/{j['public_slug']}", location=location[:500], remote=mode == "remote",
+                  description=strip_html(j.get("description"))[:8000], salary=sal, posted_at=_dt(j.get("posted_at")))
+
+
+def collect_freehire(client: httpx.Client) -> list[RawJob]:
+    s = get_settings()
+    if not s.freehire:
+        return []
+    out, seen = [], set()
+    for where, pages in FREEHIRE_SEARCHES:
+        for page in range(pages):
+            r = client.get("https://freehire.me/api/v1/agent/jobs/search", params={
+                **where, "category": "fullstack,frontend,software_engineering,ai_engineering", "description_format": "text",
+                "source_exclude": FREEHIRE_ALREADY_HERE, "posted_within_days": min(14, s.max_job_age_days),
+                "limit": 100, "offset": page * 100})
+            r.raise_for_status()
+            jobs = r.json().get("data", [])
+            for j in jobs:
+                if j["public_slug"] not in seen:
+                    seen.add(j["public_slug"])
+                    out.append(parse_freehire(j))
+            if len(jobs) < 100:
+                break
+    return out
+
+
 COLLECTORS = {
     "hn": collect_hn,
     "remotive": collect_remotive,
@@ -449,6 +566,9 @@ COLLECTORS = {
     "boards": collect_boards,
     "jooble": collect_jooble,
     "adzuna": collect_adzuna,
+    "workable": collect_workable,
+    "dmthefounder": collect_dmthefounder,
+    "freehire": collect_freehire,
 }
 
 
