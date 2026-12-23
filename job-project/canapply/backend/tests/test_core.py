@@ -457,3 +457,49 @@ def test_admin_still_works_if_viewer_token_equals_admin_token(monkeypatch):
     with TestClient(app) as client:
         assert client.get("/api/whoami", headers=A).json() == {"role": "admin"}
         assert client.get("/api/settings/email", headers=A).status_code == 200
+
+
+# ---------- Workable, DMtheFounder, freehire ----------
+
+def test_parse_workable():
+    from app.collectors import parse_workable
+    job = parse_workable({"id": "w1", "title": "Full Stack Engineer", "description": "<p>React</p>",
+                          "requirementsSection": "<ul><li>Node</li></ul>", "url": "https://jobs.workable.com/view/w1",
+                          "location": {"city": "Lahore", "countryName": "Pakistan"}, "workplace": "on_site",
+                          "created": "2026-12-17T10:00:00.000Z", "company": {"title": "Acme"}})
+    assert job.company == "Acme" and job.location == "Lahore, Pakistan (on-site)" and not job.remote
+    assert "React" in job.description and "Node" in job.description and job.posted_at.day == 17
+    assert eligibility.check(job.title, job.location, job.description)[0] == "open"
+
+
+def test_parse_dmthefounder():
+    from app.collectors import parse_dmthefounder
+    job = parse_dmthefounder({"id": "https://d.example/1", "url": "https://d.example/1", "title": "Founding Engineer at Pool",
+                              "content_text": "Build it. Location: United States (Remote, US time zones); Stage: Pre-seed; Salary: $90K",
+                              "date_published": "2026-12-23T12:58:28.221Z"})
+    assert job.title == "Founding Engineer" and job.company == "Pool"
+    assert job.remote and job.location == "United States (Remote, US time zones)" and job.salary == "$90K"
+    assert eligibility.check(job.title, job.location, job.description)[0] != "open"
+
+
+def test_parse_freehire_names_the_country():
+    from app.collectors import parse_freehire
+    job = parse_freehire({"public_slug": "dev-acme-1", "title": "Full Stack Developer", "company": "Acme", "location": "",
+                          "countries": ["pk"], "work_mode": "remote", "description": "React", "posted_at": "2026-12-20T00:00:00Z"})
+    assert job.location == "Pakistan (remote)" and job.remote and job.url.endswith("/dev-acme-1")
+    assert eligibility.check(job.title, job.location, job.description)[0] == "open"
+
+
+def test_freehire_is_off_by_default_and_never_in_the_public_feed(monkeypatch):
+    from app import main
+    from app.collectors import collect_freehire
+    from app.db import utcnow
+    assert collect_freehire(None) == []
+    monkeypatch.setattr(main.settings, "feed_sources", "all")
+    with TestClient(app) as client:
+        db = SessionLocal()
+        db.add(Job(source="freehire", source_id="fh-feed", title="Freehire Private", company="A", url="https://f.example/1",
+                   eligibility="open", posted_at=utcnow()))
+        db.commit()
+        db.close()
+        assert "Freehire Private" not in client.get("/api/feed").text

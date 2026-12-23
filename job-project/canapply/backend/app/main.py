@@ -233,6 +233,7 @@ def _feed_rows(db: Session, limit: int) -> list[Job]:
     since = utcnow() - timedelta(days=settings.max_job_age_days)
     stmt = (select(Job)
             .where(Job.eligibility.in_(["open", "visa"]))
+            .where(Job.source != "freehire")  # personal use only, even when FEED_SOURCES is "all"
             .where(or_(Job.posted_at >= since, (Job.posted_at.is_(None)) & (Job.collected_at >= since))))
     if "all" not in sources:
         stmt = stmt.where(Job.source.in_(sources))
